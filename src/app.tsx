@@ -199,7 +199,14 @@ function Main({ user, spaceId, onToast }: { user: SessionUser; spaceId: string; 
   }, []);
 
   const current = lists?.find((l) => l.id === openList) ?? null;
-  useEffect(() => { if (openList && lists && !current) setOpenList(null); }, [lists, openList]);
+  // Leave a list only if it existed and then disappeared (someone deleted it) — a just-created
+  // list may not have reached the snapshot yet.
+  const seenOpen = useRef(false);
+  useEffect(() => { seenOpen.current = false; }, [openList]);
+  useEffect(() => {
+    if (current) seenOpen.current = true;
+    else if (openList && seenOpen.current) setOpenList(null);
+  }, [lists, openList]);
 
   const fab = () => {
     if (current) addInputRef.current?.focus();

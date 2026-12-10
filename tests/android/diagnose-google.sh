@@ -8,11 +8,15 @@ dismiss_anr() {
   for i in 1 2 3; do
     adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
     if adb shell cat /sdcard/ui.xml | grep -q "isn't responding"; then
-      echo "== dismissing ANR dialog"; FOUND_TEXT=Wait; tap_text 'text="Wait"'; sleep 5
+      echo "== dismissing ANR dialog"; FOUND_TEXT='Close app'; tap_text 'text="Close app"'; sleep 5
     else return 0; fi
   done
 }
-sleep 60  # let the freshly booted emulator settle
+sleep 30  # let the freshly booted emulator settle
+# The emulator's Pixel Launcher keeps hanging (ANR dialog over everything); we don't need it.
+adb shell pm disable-user --user 0 com.google.android.apps.nexuslauncher || true
+adb shell am force-stop com.google.android.apps.nexuslauncher || true
+sleep 5
 
 tap_text() {
   adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1

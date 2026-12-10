@@ -1,0 +1,64 @@
+rules_version = '2';
+
+// Paste this into Firebase console → Firestore → Rules, then Publish.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function spacePath(spaceId) { return /databases/$(database)/documents/spaces/$(spaceId); }
+    function isMember(spaceId) { return signedIn() && me() in get(spacePath(spaceId)).data.members; }
+    function shortText(s, max) { return s is string && s.size() > 0 && s.size() <= max; }
+
+    // Your own profile: username + which space you belong to.
+    match /users/{uid} {
+      allow read: if signedIn() && me() == uid;
+      allow create, update: if signedIn() && me() == uid
+        && request.resource.data.keys().hasOnly(['username', 'spaceId', 'createdAt'])
+        && shortText(request.resource.data.username, 20);
+    }
+
+    // Invite code → space id. Anyone signed in may look up a code they know; codes can't be listed.
+    match /invites/{code} {
+      allow get: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['spaceId'])
+        && me() in getAfter(spacePath(request.resource.data.spaceId)).data.members;
+    }
+
+    match /spaces/{spaceId} {
+      allow read: if signedIn() && me() in resource.data.members;
+
+      allow create: if signedIn()
+        && request.resource.data.ownerId == me()
+        && request.resource.data.members == [me()]
+        && shortText(request.resource.data.name, 60);
+
+      allow update: if signedIn() && (
+        // members may rename the space
+        (me() in resource.data.members
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
+          && shortText(request.resource.data.name, 60))
+        ||
+        // a non-member may add only themselves, and only with the space's invite code
+        (!(me() in resource.data.members)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberNames', 'joinCode'])
+          && request.resource.data.members.hasAll(resource.data.members)
+          && request.resource.data.members.removeAll(resource.data.members) == [me()]
+          && request.resource.data.memberNames.diff(resource.data.memberNames).affectedKeys().hasOnly([me()])
+          && request.resource.data.joinCode == resource.data.inviteCode
+          && request.resource.data.members.size() <= 10)
+      );
+
+      match /lists/{listId} {
+        allow read, delete: if isMember(spaceId);
+        allow create, update: if isMember(spaceId) && shortText(request.resource.data.name, 60);
+
+        match /items/{itemId} {
+          allow read, delete: if isMember(spaceId);
+          allow create, update: if isMember(spaceId) && shortText(request.resource.data.text, 500);
+        }
+      }
+    }
+  }
+}

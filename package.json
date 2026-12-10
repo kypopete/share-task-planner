@@ -1,0 +1,36 @@
+{
+  "name": "share-task-planner",
+  "version": "1.0.0",
+  "description": "Shared checklists for two people — Android app (Capacitor + Firebase) with in-app updates from GitHub Releases",
+  "scripts": {
+    "dev": "VITE_BACKEND=fake vite",
+    "build": "vite build",
+    "typecheck": "tsc -p .",
+    "test": "playwright test",
+    "test:emulator": "firebase emulators:exec --only auth,firestore --project demo-planner \"node --test tests/rules && VITE_BACKEND=emulator playwright test\"",
+    "android": "vite build && cap sync android && cap open android"
+  },
+  "author": "Pete Nicholson",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.1.1",
+    "@fontsource-variable/outfit": "^5.3.1",
+    "firebase": "^13.5.0",
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/cli": "^9.1.1",
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "@playwright/test": "^1.66.0",
+    "@preact/preset-vite": "^2.10.6",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  }
+}

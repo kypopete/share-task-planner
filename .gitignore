@@ -1,0 +1,11 @@
+node_modules/
+dist/
+dist-host/
+test-results/
+playwright-report/
+*.jks
+*.keystore
+.env
+emulators.log
+preview.log
+*-debug.log

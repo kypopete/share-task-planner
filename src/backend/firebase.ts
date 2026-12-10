@@ -74,13 +74,13 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
    * before the write that grants access (creating/joining a space) reaches the server; Firestore
    * never retries a failed listener by itself.
    */
-  function listen<T>(target: DocumentReference | Query, next: (snap: T) => void, onGiveUp?: () => void): () => void {
+  function listen<T>(target: DocumentReference | Query, next: (snap: T) => void, onGiveUp?: () => void, includeMetadataChanges = false): () => void {
     let unsub: (() => void) | null = null;
     let stopped = false;
     let tries = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const start = () => {
-      unsub = onSnapshot(target as never, (snap: unknown) => { tries = 0; next(snap as T); }, (err: Error) => {
+      unsub = onSnapshot(target as never, { includeMetadataChanges } as never, (snap: unknown) => { tries = 0; next(snap as T); }, (err: Error) => {
         unsub = null;
         if (stopped) return;
         if (tries++ < 8) timer = setTimeout(start, Math.min(500 * 2 ** tries, 15000));
@@ -131,7 +131,7 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
         if (!s.exists()) return cb(null);
         const d = s.data();
         cb({ username: d.username, spaceId: d.spaceId ?? null });
-      }, () => cb(null));
+      }, () => cb(null), true);
     },
 
     onConnection(cb) {

@@ -161,4 +161,11 @@ jobs:
           TAG: v1.0.${{ github.run_number }}
         run: |
           git log -1 --pretty=%B > notes.txt
-          gh release create "$TAG" planner-*.apk --title "Planner ${TAG#v}" --notes-file notes.txt --latest
+          # GitHub's API occasionally returns 5xx; retry, clearing any half-made release first
+          for attempt in 1 2 3 4; do
+            gh release create "$TAG" planner-*.apk --title "Planner ${TAG#v}" --notes-file notes.txt --latest && exit 0
+            echo "Release attempt $attempt failed; retrying"
+            sleep $((attempt * 20))
+            gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          done
+          exit 1

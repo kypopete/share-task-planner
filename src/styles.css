@@ -191,3 +191,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 .update div { flex: 1; display: flex; flex-direction: column; font-size: 14px; }
 .update strong { font-size: 16px; }
 .update .link { color: #fff; }
+
+.or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 14px; }
+.or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.btn.google { background: #fff; color: #1f1f1f; display: flex; align-items: center; justify-content: center; gap: 12px; }

@@ -22,6 +22,7 @@ async function makeSpace() {
   const b = writeBatch(db);
   b.set(doc(db, 'spaces/s1'), { name: 'Home', ownerId: 'pete', members: ['pete'], memberNames: { pete: 'pete' }, inviteCode: 'ABC234' });
   b.set(doc(db, 'invites/ABC234'), { spaceId: 's1' });
+  b.set(doc(db, 'usernames/pete'), { uid: 'pete' });
   b.set(doc(db, 'users/pete'), { username: 'pete', spaceId: 's1' });
   await assertSucceeds(b.commit());
   await assertSucceeds(setDoc(doc(db, 'spaces/s1/lists/l1'), { name: 'Groceries', total: 0, doneCount: 0 }));
@@ -63,5 +64,25 @@ test('profiles are private', async () => {
   await makeSpace();
   await assertFails(getDoc(doc(as('sam'), 'users/pete')));
   await assertFails(setDoc(doc(as('sam'), 'users/pete'), { username: 'x', spaceId: null }));
-  await assertSucceeds(setDoc(doc(as('sam'), 'users/sam'), { username: 'sam', spaceId: null }));
+});
+
+test('usernames: claim first, never steal, never rename', async () => {
+  await makeSpace();
+  const sam = as('sam');
+  // can't create a profile with a name you haven't claimed
+  await assertFails(setDoc(doc(sam, 'users/sam'), { username: 'sam', spaceId: null }));
+  // can't claim someone else's name, or claim it for someone else
+  await assertFails(setDoc(doc(sam, 'usernames/pete'), { uid: 'sam' }));
+  await assertFails(setDoc(doc(sam, 'usernames/samuel'), { uid: 'eve' }));
+  await assertFails(setDoc(doc(sam, 'usernames/Bad Name'), { uid: 'sam' }));
+  // claim + profile together
+  const b = writeBatch(sam);
+  b.set(doc(sam, 'usernames/sam'), { uid: 'sam' });
+  b.set(doc(sam, 'users/sam'), { username: 'sam', spaceId: null });
+  await assertSucceeds(b.commit());
+  // can't switch to another (even unclaimed) name later
+  await assertFails(updateDoc(doc(sam, 'users/sam'), { username: 'pete' }));
+  await assertSucceeds(updateDoc(doc(sam, 'users/sam'), { spaceId: 's1' }));
+  // a Google user can't grab a name that's already claimed
+  await assertFails(setDoc(doc(as('g1'), 'usernames/sam'), { uid: 'g1' }));
 });

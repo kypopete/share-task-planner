@@ -158,6 +158,42 @@ test('two people share, edit and complete the same lists', async ({ browser }) =
   await signUp(third, PETE);
   await expect(third.getByTestId('toast')).toContainText('taken');
 
+  // ── Google sign-in: new Google user picks a username, can't take an existing one ──
+  const GINA = `gina_${run}`;
+  const gina = await phone(browser);
+  await gina.addInitScript((sub) => { (window as any).__fakeGoogleAccount = { sub, email: `${sub}@example.com` }; }, `g${run}`);
+  await gina.goto('/');
+  await expect(gina.getByTestId('google-btn')).toBeVisible();
+  await shot(gina, '12-sign-in-with-google');
+  await gina.getByTestId('google-btn').click();
+  await expect(gina.getByTestId('choose-username')).toBeVisible();
+  await shot(gina, '13-pick-username');
+  await gina.getByTestId('choose-username').fill(SAM);
+  await gina.getByTestId('choose-submit').click();
+  await expect(gina.getByTestId('toast')).toContainText('taken');
+  await gina.getByTestId('choose-username').fill(GINA);
+  await gina.getByTestId('choose-submit').click();
+  await expect(gina.getByTestId('create-space')).toBeVisible();
+  await expect(gina.getByRole('heading', { name: `Hi ${GINA}` })).toBeVisible();
+  // she can join Pete's space like anyone else
+  await gina.getByTestId('join-code').fill(code);
+  await gina.getByTestId('join-space').click();
+  await expect(card(gina, 'Shopping')).toBeVisible();
+  await pete.getByTestId('nav-people').click();
+  await expect(pete.getByTestId('people')).toContainText(GINA);
+  // signing in with Google again goes straight in (no username prompt)
+  await gina.getByTestId('nav-gear').click();
+  await expect(gina.getByTestId('me')).toHaveText(GINA);
+  await gina.getByTestId('sign-out').click();
+  await gina.getByTestId('google-btn').click();
+  await expect(card(gina, 'Shopping')).toBeVisible();
+
+  // a password sign-up can't take a Google user's username either
+  const fourth = await phone(browser);
+  await signUp(fourth, GINA);
+  await expect(fourth.getByTestId('toast')).toContainText('taken');
+  await expect(fourth.getByTestId('auth-submit')).toBeVisible();
+
   await pete.getByTestId('nav-clock').click();
   await expect(pete.getByTestId('version')).toBeVisible();
   await shot(pete, '11-updates');

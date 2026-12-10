@@ -10,12 +10,26 @@ service cloud.firestore {
     function isMember(spaceId) { return signedIn() && me() in get(spacePath(spaceId)).data.members; }
     function shortText(s, max) { return s is string && s.size() > 0 && s.size() <= max; }
 
+    // Usernames are claimed first-come-first-served and can never be taken over.
+    match /usernames/{name} {
+      allow get: if signedIn();
+      allow create: if signedIn()
+        && name.matches('^[a-z0-9_]{3,20}$')
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == me();
+    }
+
     // Your own profile: username + which space you belong to.
     match /users/{uid} {
       allow read: if signedIn() && me() == uid;
-      allow create, update: if signedIn() && me() == uid
+      // a new profile must use a username this user has claimed (in the same batch)
+      allow create: if signedIn() && me() == uid
         && request.resource.data.keys().hasOnly(['username', 'spaceId', 'createdAt'])
-        && shortText(request.resource.data.username, 20);
+        && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.username)).data.uid == me();
+      // the username itself never changes afterwards
+      allow update: if signedIn() && me() == uid
+        && request.resource.data.keys().hasOnly(['username', 'spaceId', 'createdAt'])
+        && request.resource.data.username == resource.data.username;
     }
 
     // Invite code → space id. Anyone signed in may look up a code they know; codes can't be listed.

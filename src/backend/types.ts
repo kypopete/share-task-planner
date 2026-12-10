@@ -47,6 +47,10 @@ export interface Backend {
   onAuth(cb: (u: SessionUser | null) => void): Unsub;
   signUp(username: string, password: string): Promise<void>;
   signIn(username: string, password: string): Promise<void>;
+  /** Google account picker (native on Android). New Google users then pick a username. */
+  signInWithGoogle(): Promise<void>;
+  /** Reserve a username and create the profile for a signed-in user who has none yet. */
+  chooseUsername(uid: string, username: string): Promise<void>;
   signOut(): Promise<void>;
   onProfile(uid: string, cb: (p: Profile | null) => void): Unsub;
   onConnection(cb: (online: boolean) => void): Unsub;
@@ -83,7 +87,10 @@ export function friendlyError(e: unknown): string {
     return 'Wrong username or password.';
   if (code.includes('weak-password') || msg.includes('WEAK_PASSWORD')) return 'Password needs at least 6 characters.';
   if (code.includes('network-request-failed')) return 'No connection. Try again when you are online.';
-  if (msg.includes('BAD_CODE') || code.includes('permission-denied')) return 'That invite code didn’t work.';
+  if (msg.includes('BAD_CODE')) return 'That invite code didn’t work.';
+  if (msg.includes('CANCELLED') || code.includes('popup-closed') || code.includes('cancelled-popup')) return '';
+  if (msg.includes('NO_GOOGLE_ACCOUNT')) return 'No Google account on this phone. Add one in Android Settings first.';
+  if (code.includes('permission-denied')) return 'The server refused that. Are the latest Firestore rules published?';
   return msg.replace(/^Firebase:\s*/, '');
 }
 

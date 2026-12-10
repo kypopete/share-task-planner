@@ -5,7 +5,7 @@ name: Test & release
 # published as a GitHub Release, which the installed app picks up as an update.
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
   workflow_dispatch:
 

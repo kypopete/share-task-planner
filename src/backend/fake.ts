@@ -51,7 +51,8 @@ export function createFakeBackend(): Backend {
       await delay();
       const name = normaliseUsername(username);
       if (password.length < 6) throw new Error('WEAK_PASSWORD');
-      if (load().accounts[name]) throw new Error('USERNAME_TAKEN');
+      const db0 = load();
+      if (db0.accounts[name] || Object.values(db0.users).some((u) => u.username === name)) throw new Error('USERNAME_TAKEN');
       const uid = 'u_' + id();
       mutate((db) => { db.accounts[name] = { uid, password }; db.users[uid] = { username: name, spaceId: null }; });
       setSession({ uid, username: name });
@@ -62,6 +63,21 @@ export function createFakeBackend(): Backend {
       const acc = load().accounts[name];
       if (!acc || acc.password !== password) throw new Error('BAD_LOGIN');
       setSession({ uid: acc.uid, username: name });
+    },
+    async signInWithGoogle() {
+      await delay();
+      const acct = (window as unknown as { __fakeGoogleAccount?: { sub: string } }).__fakeGoogleAccount ?? { sub: 'demo' };
+      const uid = 'g_' + acct.sub;
+      setSession({ uid, username: load().users[uid]?.username ?? '' });
+      queueMicrotask(emit);
+    },
+    async chooseUsername(uid, username) {
+      await delay();
+      const name = normaliseUsername(username);
+      const db0 = load();
+      if (db0.accounts[name] || Object.values(db0.users).some((u) => u.username === name)) throw new Error('USERNAME_TAKEN');
+      mutate((db) => { db.users[uid] = { username: name, spaceId: null }; });
+      if (session) setSession({ ...session, username: name });
     },
     async signOut() { setSession(null); },
     onProfile(uid, cb) { return sub(() => cb(load().users[uid] ?? null)); },

@@ -8,8 +8,13 @@ import {
   signInWithEmailAndPassword,
   onAuthStateChanged,
   signOut as fbSignOut,
+  signInWithCredential,
+  signInWithPopup,
+  browserPopupRedirectResolver,
+  GoogleAuthProvider,
   type Auth,
 } from 'firebase/auth';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import {
   initializeFirestore,
   persistentLocalCache,
@@ -18,6 +23,7 @@ import {
   doc,
   collection,
   getDoc,
+  setDoc,
   onSnapshot,
   writeBatch,
   serverTimestamp,
@@ -32,7 +38,7 @@ import {
   type Query,
   type QuerySnapshot,
 } from 'firebase/firestore';
-import { firebaseConfig } from '../firebase-config';
+import { firebaseConfig, googleWebClientId } from '../firebase-config';
 import {
   makeInviteCode,
   normaliseUsername,
@@ -43,6 +49,12 @@ import {
 } from './types';
 
 const EMAIL_DOMAIN = 'users.share-task-planner.app';
+
+interface GoogleSignInPlugin {
+  signIn(opts: { webClientId: string }): Promise<{ idToken: string }>;
+  signOut(): Promise<void>;
+}
+const NativeGoogle = registerPlugin<GoogleSignInPlugin>('GoogleSignIn');
 const toMs = (v: unknown) => (v instanceof Timestamp ? v.toMillis() : typeof v === 'number' ? v : Date.now());
 
 export function createFirebaseBackend(useEmulator: boolean): Backend {
@@ -62,7 +74,7 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
     connectFirestoreEmulator(db, host, 8080);
   }
 
-  let currentUsername = '';
+  let creatingProfile = false;
   const emailFor = (u: string) => `${normaliseUsername(u)}@${EMAIL_DOMAIN}`;
   const listsCol = (spaceId: string) => collection(db, 'spaces', spaceId, 'lists');
   const listDoc = (spaceId: string, listId: string) => doc(db, 'spaces', spaceId, 'lists', listId);
@@ -91,6 +103,29 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
     return () => { stopped = true; clearTimeout(timer); unsub?.(); };
   }
 
+  /** Claims usernames/{name} (create-only, so first come first served) and writes the profile. */
+  async function reserveUsername(uid: string, name: string) {
+    const b = writeBatch(db);
+    b.set(doc(db, 'usernames', name), { uid });
+    b.set(doc(db, 'users', uid), { username: name, spaceId: null, createdAt: serverTimestamp() });
+    try {
+      await b.commit();
+    } catch (e) {
+      const taken = await getDoc(doc(db, 'usernames', name)).then((d) => d.exists() && d.data().uid !== uid).catch(() => false);
+      throw taken ? new Error('USERNAME_TAKEN') : e;
+    }
+  }
+
+  /** Accounts made before usernames were reserved: claim theirs so nobody else can take it. */
+  let legacyChecked = '';
+  function claimLegacyUsername(uid: string, name: string) {
+    if (legacyChecked === uid || !name) return;
+    legacyChecked = uid;
+    getDoc(doc(db, 'usernames', name))
+      .then((d) => { if (!d.exists()) return setDoc(doc(db, 'usernames', name), { uid }); })
+      .catch(() => {});
+  }
+
   const commit = (b: ReturnType<typeof writeBatch>) => {
     b.commit().catch((e) => window.dispatchEvent(new CustomEvent('backend-error', { detail: e })));
   };
@@ -101,35 +136,60 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
     onAuth(cb) {
       return onAuthStateChanged(auth, (u) => {
         if (!u) return cb(null);
-        const username = currentUsername || (u.email ?? '').split('@')[0];
-        cb({ uid: u.uid, username });
+        cb({ uid: u.uid, username: '' }); // the username comes from the profile
       });
     },
 
     async signUp(username, password) {
       const name = normaliseUsername(username);
-      currentUsername = name;
-      const cred = await createUserWithEmailAndPassword(auth, emailFor(name), password);
-      const b = writeBatch(db);
-      b.set(doc(db, 'users', cred.user.uid), { username: name, spaceId: null, createdAt: serverTimestamp() });
-      await b.commit();
+      creatingProfile = true;
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, emailFor(name), password);
+        try {
+          await reserveUsername(cred.user.uid, name);
+        } catch (e) {
+          await cred.user.delete().catch(() => {}); // don't leave an account without a profile
+          throw e;
+        }
+      } finally {
+        creatingProfile = false;
+      }
     },
 
     async signIn(username, password) {
-      currentUsername = normaliseUsername(username);
       await signInWithEmailAndPassword(auth, emailFor(username), password);
     },
 
+    async signInWithGoogle() {
+      if (useEmulator) {
+        // The Auth emulator accepts an unsigned JSON "ID token"; tests set window.__fakeGoogleAccount.
+        const acct = (window as unknown as { __fakeGoogleAccount?: { sub: string; email: string } }).__fakeGoogleAccount
+          ?? { sub: 'google-demo', email: 'demo@example.com' };
+        await signInWithCredential(auth, GoogleAuthProvider.credential(JSON.stringify({ ...acct, email_verified: true })));
+      } else if (Capacitor.isNativePlatform()) {
+        const { idToken } = await NativeGoogle.signIn({ webClientId: googleWebClientId });
+        await signInWithCredential(auth, GoogleAuthProvider.credential(idToken));
+      } else {
+        await signInWithPopup(auth, new GoogleAuthProvider(), browserPopupRedirectResolver);
+      }
+    },
+
+    async chooseUsername(uid, username) {
+      await reserveUsername(uid, normaliseUsername(username));
+    },
+
     async signOut() {
-      currentUsername = '';
+      if (Capacitor.isNativePlatform()) await NativeGoogle.signOut().catch(() => {});
       await fbSignOut(auth);
     },
 
     onProfile(uid, cb) {
       return listen<DocumentSnapshot>(doc(db, 'users', uid), (s) => {
         if (s.metadata.hasPendingWrites) return; // wait until the server has accepted a create/join
-        if (!s.exists()) return cb(null);
+        // "No profile" only once the server confirms it (e.g. a new Google user who must pick a username)
+        if (!s.exists()) { if (s.metadata.fromCache || creatingProfile) return; return cb(null); }
         const d = s.data();
+        claimLegacyUsername(uid, d.username);
         cb({ username: d.username, spaceId: d.spaceId ?? null });
       }, () => cb(null), true);
     },

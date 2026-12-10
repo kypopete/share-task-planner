@@ -21,3 +21,8 @@
 #-renamesourcefileattribute SourceFile
 
 -keep class uk.kypopete.planner.** { *; }
+
+# Credential Manager / Google ID
+-if class androidx.credentials.CredentialManager
+-keep class androidx.credentials.playservices.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }

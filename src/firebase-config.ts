@@ -9,4 +9,8 @@ export const firebaseConfig = {
   appId: '1:349508503810:web:f25ce43d176f84cea61a1b',
 };
 
+// Authentication → Sign-in method → Google → Web SDK configuration → Web client ID.
+// Android's Google account picker issues an ID token for this client, which Firebase then accepts.
+export const googleWebClientId = 'REPLACE_ME.apps.googleusercontent.com';
+
 export const firebaseConfigured = !firebaseConfig.apiKey.startsWith('REPLACE');

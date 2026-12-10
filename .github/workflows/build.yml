@@ -31,11 +31,16 @@ jobs:
       - run: npx tsc -p .
       - run: npx playwright install --with-deps chromium
       - name: Rules tests + two-user end-to-end test against Firebase emulators
-        run: npx -y $FIREBASE_TOOLS emulators:exec --only auth,firestore --project demo-planner "node --test tests/rules && npx playwright test"
+        run: npx -y $FIREBASE_TOOLS emulators:exec --only auth,firestore --project demo-planner "node --test tests/rules/rules.test.mjs && npx playwright test"
         env: { VITE_BACKEND: emulator }
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: web-screens, path: "test-results/\nplaywright-report/", retention-days: 14 }
+        with:
+          name: web-screens
+          retention-days: 14
+          path: |
+            test-results/
+            playwright-report/
 
   android:
     name: APK on Android emulator (synced with a 2nd device)
@@ -91,7 +96,12 @@ jobs:
           script: bash tests/android/run.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: android-screens, path: "test-results/android/\nemulators.log", retention-days: 14 }
+        with:
+          name: android-screens
+          retention-days: 14
+          path: |
+            test-results/android/
+            emulators.log
 
   release:
     name: Publish signed APK

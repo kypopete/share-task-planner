@@ -7,7 +7,7 @@
     "build": "vite build",
     "typecheck": "tsc -p .",
     "test": "playwright test",
-    "test:emulator": "firebase emulators:exec --only auth,firestore --project demo-planner \"node --test tests/rules && VITE_BACKEND=emulator playwright test\"",
+    "test:emulator": "firebase emulators:exec --only auth,firestore --project demo-planner \"node --test tests/rules/rules.test.mjs && VITE_BACKEND=emulator playwright test\"",
     "android": "vite build && cap sync android && cap open android"
   },
   "author": "Pete Nicholson",

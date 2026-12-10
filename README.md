@@ -8,7 +8,7 @@ Shared checklists for two people. Each person has their own username; both see a
 
 ## Install on a phone
 
-1. On the phone, open the latest release: `https://github.com/kypopete/share-task-planner/releases/latest`
+1. On the phone, open **https://github.com/kypopete/share-task-planner/releases/latest**
 2. Download `planner-1.0.N.apk` and open it. Android asks to allow installs from your browser; allow it once.
 3. Open Planner → **Create account** → pick a username and password.
 4. First person: **Start a space**. Then **Share** tab → the invite code.

@@ -62,9 +62,11 @@ public class GoogleSignInPlugin extends Plugin {
 
                 @Override
                 public void onError(@NonNull GetCredentialException e) {
-                    if (e instanceof GetCredentialCancellationException) call.reject("CANCELLED", "CANCELLED");
-                    else if (e instanceof NoCredentialException) call.reject("NO_GOOGLE_ACCOUNT", "NO_GOOGLE_ACCOUNT");
-                    else call.reject("Google sign-in failed: " + e.getMessage(), e.getClass().getSimpleName());
+                    String detail = e.getClass().getSimpleName() + ": " + e.getType() + " / " + e.getMessage();
+                    android.util.Log.w("PlannerGoogle", detail);
+                    if (e instanceof GetCredentialCancellationException) call.reject(detail, "CANCELLED");
+                    else if (e instanceof NoCredentialException) call.reject(detail, "NO_GOOGLE_ACCOUNT");
+                    else call.reject(detail, "GOOGLE_ERROR");
                 }
             });
     }

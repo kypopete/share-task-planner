@@ -47,7 +47,7 @@ export function App() {
   }, []);
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(''), 3200);
+    const t = setTimeout(() => setToast(''), toast.length > 80 ? 12000 : 3200);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -135,7 +135,7 @@ function AuthScreen({ onError }: { onError: (m: string) => void }) {
         setBusy(true);
         try { await backend.signInWithGoogle(); } catch (err) { onError(friendlyError(err)); } finally { setBusy(false); }
       }}>
-        <GoogleG /> Continue with Google
+        <GoogleG /> {busy ? 'Opening Google…' : 'Continue with Google'}
       </button>
     </form>
   );

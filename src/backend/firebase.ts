@@ -167,8 +167,24 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
           ?? { sub: 'google-demo', email: 'demo@example.com' };
         await signInWithCredential(auth, GoogleAuthProvider.credential(JSON.stringify({ ...acct, email_verified: true })));
       } else if (Capacitor.isNativePlatform()) {
-        const { idToken } = await NativeGoogle.signIn({ webClientId: googleWebClientId });
-        await signInWithCredential(auth, GoogleAuthProvider.credential(idToken));
+        const started = Date.now();
+        let idToken: string;
+        try {
+          ({ idToken } = await NativeGoogle.signIn({ webClientId: googleWebClientId }));
+        } catch (e) {
+          const err = e as { code?: string; message?: string };
+          // A "cancel" that arrives before anyone could have tapped anything is Google refusing the app
+          // (fingerprint / client ID mismatch), not the user backing out.
+          if (err.code === 'CANCELLED' && Date.now() - started > 2500) throw new Error('CANCELLED');
+          if (err.code === 'NO_GOOGLE_ACCOUNT') throw new Error(`NO_GOOGLE_ACCOUNT (${err.message})`);
+          throw new Error(`GOOGLE_REFUSED ${err.message ?? ''}`);
+        }
+        try {
+          await signInWithCredential(auth, GoogleAuthProvider.credential(idToken));
+        } catch (e) {
+          const err = e as { code?: string; message?: string };
+          throw new Error(`FIREBASE_GOOGLE ${err.code ?? ''} ${err.message ?? ''}`);
+        }
       } else {
         await signInWithPopup(auth, new GoogleAuthProvider(), browserPopupRedirectResolver);
       }

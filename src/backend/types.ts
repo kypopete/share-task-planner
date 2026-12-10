@@ -82,14 +82,16 @@ export function normaliseUsername(u: string) {
 export function friendlyError(e: unknown): string {
   const code = (e as { code?: string })?.code ?? '';
   const msg = (e as Error)?.message ?? String(e);
+  if (msg.startsWith('FIREBASE_GOOGLE')) return `Firebase rejected the Google sign-in. Is Google enabled under Authentication → Sign-in method? Details: ${msg.slice(16)}`;
   if (code.includes('email-already-in-use') || msg.includes('USERNAME_TAKEN')) return 'That username is taken.';
   if (code.includes('invalid-credential') || code.includes('wrong-password') || code.includes('user-not-found') || msg.includes('BAD_LOGIN'))
     return 'Wrong username or password.';
   if (code.includes('weak-password') || msg.includes('WEAK_PASSWORD')) return 'Password needs at least 6 characters.';
   if (code.includes('network-request-failed')) return 'No connection. Try again when you are online.';
   if (msg.includes('BAD_CODE')) return 'That invite code didn’t work.';
-  if (msg.includes('CANCELLED') || code.includes('popup-closed') || code.includes('cancelled-popup')) return '';
-  if (msg.includes('NO_GOOGLE_ACCOUNT')) return 'No Google account on this phone. Add one in Android Settings first.';
+  if (msg === 'CANCELLED' || code.includes('popup-closed') || code.includes('cancelled-popup')) return '';
+  if (msg.includes('NO_GOOGLE_ACCOUNT')) return `Google found no usable account. If the phone has one, Firebase’s Android fingerprint may not match yet. ${msg}`;
+  if (msg.includes('GOOGLE_REFUSED')) return `Google refused the sign-in. Usually the Android app’s SHA fingerprint or the Web client ID in Firebase doesn’t match (new fingerprints can take a few minutes). Details: ${msg.replace('GOOGLE_REFUSED', '').trim()}`;
   if (code.includes('permission-denied')) return 'The server refused that. Are the latest Firestore rules published?';
   return msg.replace(/^Firebase:\s*/, '');
 }

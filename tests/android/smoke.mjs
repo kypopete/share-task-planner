@@ -30,7 +30,9 @@ if (!device) throw new Error('no Android device');
 async function launchApp() {
   sh(`adb shell am force-stop ${PKG}`);
   sh(`adb shell am start -W -n ${PKG}/.MainActivity`);
-  const wv = await device.webView({ pkg: PKG }, { timeout: 60_000 });
+  // Attach to this process's WebView socket (after a restart the old WebView is gone).
+  const pid = await retry(() => { const p = sh(`adb shell pidof ${PKG}`); if (!p) throw new Error('no pid'); return p; });
+  const wv = await device.webView({ socketName: `webview_devtools_remote_${pid}` }, { timeout: 60_000 });
   const page = await wv.page();
   page.setDefaultTimeout(30_000);
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log(`[app ${m.type()}] ${m.text()}`); });
@@ -112,13 +114,16 @@ adbShot('05-android-home');
 
 step('App survives a restart and stays signed in');
 const phone2 = await launchApp();
+await sleep(5000);
+console.log('after restart, screen says:', JSON.stringify((await phone2.evaluate(() => document.body.innerText)).slice(0, 300)));
+adbShot('06-after-restart');
 await phone2.locator('[data-testid="list-card"][data-name="Groceries"]').waitFor(T);
 
 if (EXPECT_UPDATE) {
   step('Update banner appears (a newer release exists on GitHub) and Install hands off to Android');
   await phone2.getByTestId('update-banner').waitFor({ timeout: 60_000 });
   await sleep(500);
-  adbShot('06-update-banner');
+  adbShot('07-update-banner');
   await phone2.getByTestId('update-banner').getByRole('button', { name: 'Install' }).click();
   // Fresh emulator: Android first asks to allow "Install unknown apps" for Planner.
   const resumed = await retry(() => {
@@ -128,7 +133,7 @@ if (EXPECT_UPDATE) {
   }, 20);
   console.log('installer hand-off:', resumed);
   await sleep(1500);
-  adbShot('07-install-permission-prompt');
+  adbShot('08-install-permission-prompt');
 }
 
 await device.close().catch(() => {});

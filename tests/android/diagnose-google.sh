@@ -4,9 +4,15 @@ set -uo pipefail
 PKG=uk.kypopete.planner
 adb install -r planner.apk
 echo "== Play services version: $(adb shell dumpsys package com.google.android.gms | grep -m1 versionName)"
-adb logcat -c
-adb shell am start -W -n $PKG/.MainActivity
-sleep 12
+dismiss_anr() {
+  for i in 1 2 3; do
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+    if adb shell cat /sdcard/ui.xml | grep -q "isn't responding"; then
+      echo "== dismissing ANR dialog"; FOUND_TEXT=Wait; tap_text 'text="Wait"'; sleep 5
+    else return 0; fi
+  done
+}
+sleep 60  # let the freshly booted emulator settle
 
 tap_text() {
   adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
@@ -17,9 +23,18 @@ tap_text() {
   echo "== tapping '$FOUND_TEXT' at $(( ($1+$3)/2 )),$(( ($2+$4)/2 ))"
   adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 ))
 }
+dismiss_anr
+adb logcat -c
+adb shell am start -W -n $PKG/.MainActivity
+for i in $(seq 1 12); do
+  sleep 5; dismiss_anr
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+  adb shell cat /sdcard/ui.xml | grep -q "Continue with Google" && break
+done
 FOUND_TEXT="Continue with Google"
 tap_text "Continue with Google"
-sleep 12
+sleep 15
+dismiss_anr
 
 echo "== Text on screen after tapping:"
 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
@@ -27,5 +42,9 @@ adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -o 'text="[^"]\+"' | head -40
 echo "== Focused window: $(adb shell dumpsys window | grep -m1 mCurrentFocus)"
 
 echo "== Relevant logcat:"
-adb logcat -d | grep -iE "PlannerGoogle|Credential|GoogleId|SignIn|Auth\.Api|DEVELOPER_ERROR|ApiException|28444|16:|10:|oauth|client id|IdentityCredential|Capacitor/Console|chromium" | grep -v "^--------" | tail -120
+adb logcat -d > logcat.txt
+grep -iE "PlannerGoogle|GetCredential|GoogleId|DEVELOPER_ERROR|ApiException|28444|Developer console|oauth|client.?id|Capacitor|Auth\.Api|SignInWithGoogle|BeginSignIn|credman|identitycredentials" logcat.txt | grep -viE "PrefCtrlListHelper|StrictMode|SliceDataConverter|IndexDataConverter|PlatformConfigurator|RescueParty" | tail -80
+echo "== app process log:"
+APPPID=$(adb shell pidof $PKG)
+[ -n "$APPPID" ] && grep " $APPPID " logcat.txt | grep -viE "StrictMode|nativeloader" | tail -60
 exit 0

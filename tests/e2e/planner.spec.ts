@@ -21,7 +21,7 @@ async function phone(browser: Browser): Promise<Page> {
   const ctx = await browser.newContext(test.info().project.use);
   return ctx.newPage();
 }
-const shot = (p: Page, name: string) => p.screenshot({ path: `${SHOTS}/${name}.png` });
+const shot = (p: Page, name: string) => p.screenshot({ path: `${SHOTS}/${name}.png`, animations: 'disabled' });
 
 async function signUp(p: Page, user: string) {
   await p.goto('/');

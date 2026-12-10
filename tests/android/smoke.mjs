@@ -1,6 +1,6 @@
 // Runs the real APK on an Android emulator (GitHub Actions) and drives it alongside a second "phone"
 // (desktop Chromium), both talking to the Firebase emulators. Screenshots land in test-results/android/.
-import { chromium, devices } from '@playwright/test';
+import { chromium, devices, _android as android } from '@playwright/test';
 import { execSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 
@@ -16,24 +16,29 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const T = { timeout: 30_000 };
 const step = (s) => console.log(`\n▶ ${s}`);
 
+process.on('unhandledRejection', (e) => { console.error(e); try { adbShot('99-failure'); } catch {} process.exit(1); });
+
 async function retry(fn, tries = 30, wait = 1000) {
   for (let i = 0; ; i++) {
     try { return await fn(); } catch (e) { if (i >= tries) throw e; await sleep(wait); }
   }
 }
 
+// Attach Playwright to the app's WebView (Playwright's Android support, no helper APK needed).
+const [device] = await android.devices({ omitDriverInstall: true });
+if (!device) throw new Error('no Android device');
+async function launchApp() {
+  sh(`adb shell am force-stop ${PKG}`);
+  sh(`adb shell am start -W -n ${PKG}/.MainActivity`);
+  const wv = await device.webView({ pkg: PKG }, { timeout: 60_000 });
+  const page = await wv.page();
+  page.setDefaultTimeout(30_000);
+  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log(`[app ${m.type()}] ${m.text()}`); });
+  return page;
+}
+
 step('launch app');
-sh(`adb shell am force-stop ${PKG}`);
-sh(`adb shell am start -W -n ${PKG}/.MainActivity`);
-const pid = await retry(() => { const p = sh(`adb shell pidof ${PKG}`); if (!p) throw new Error('no pid'); return p; });
-sh(`adb forward tcp:9333 localabstract:webview_devtools_remote_${pid}`);
-const cdp = await retry(() => chromium.connectOverCDP('http://127.0.0.1:9333'));
-const phone = await retry(async () => {
-  const p = cdp.contexts().flatMap((c) => c.pages()).find((x) => x.url().startsWith('http://localhost'));
-  if (!p) throw new Error('webview page not ready');
-  return p;
-});
-phone.setDefaultTimeout(30_000);
+const phone = await launchApp();
 const run = Date.now().toString(36).slice(-5);
 const PETE = `pete_${run}`, SAM = `sam_${run}`, PASS = 'hunter22';
 await phone.getByTestId('auth-submit').waitFor(T);
@@ -55,6 +60,7 @@ step('Sam signs up on a second device (browser) and joins');
 const browser = await chromium.launch();
 const sam = await (await browser.newContext({ ...devices['Pixel 7'] })).newPage();
 sam.setDefaultTimeout(30_000);
+sam.on('console', (m) => { if (m.type() === 'error') console.log(`[sam error] ${m.text()}`); });
 await sam.goto(HOST_URL);
 await sam.getByTestId('tab-signup').click();
 await sam.getByTestId('username').fill(SAM);
@@ -105,18 +111,7 @@ await sleep(500);
 adbShot('05-android-home');
 
 step('App survives a restart and stays signed in');
-sh(`adb shell am force-stop ${PKG}`);
-await cdp.close().catch(() => {});
-sh(`adb shell am start -W -n ${PKG}/.MainActivity`);
-const pid2 = await retry(() => { const p = sh(`adb shell pidof ${PKG}`); if (!p) throw new Error('no pid'); return p; });
-sh(`adb forward --remove tcp:9333 || true`);
-sh(`adb forward tcp:9333 localabstract:webview_devtools_remote_${pid2}`);
-const cdp2 = await retry(() => chromium.connectOverCDP('http://127.0.0.1:9333'));
-const phone2 = await retry(async () => {
-  const p = cdp2.contexts().flatMap((c) => c.pages()).find((x) => x.url().startsWith('http://localhost'));
-  if (!p) throw new Error('webview page not ready');
-  return p;
-});
+const phone2 = await launchApp();
 await phone2.locator('[data-testid="list-card"][data-name="Groceries"]').waitFor(T);
 
 if (EXPECT_UPDATE) {
@@ -136,6 +131,6 @@ if (EXPECT_UPDATE) {
   adbShot('07-install-permission-prompt');
 }
 
-await cdp2.close().catch(() => {});
+await device.close().catch(() => {});
 await browser.close();
 console.log('\n✅ Android emulator smoke test passed');

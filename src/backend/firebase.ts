@@ -27,6 +27,10 @@ import {
   orderBy,
   Timestamp,
   type Firestore,
+  type DocumentSnapshot,
+  type DocumentReference,
+  type Query,
+  type QuerySnapshot,
 } from 'firebase/firestore';
 import { firebaseConfig } from '../firebase-config';
 import {
@@ -65,6 +69,28 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
   const itemsCol = (spaceId: string, listId: string) => collection(db, 'spaces', spaceId, 'lists', listId, 'items');
   const touch = (user: SessionUser) => ({ updatedAt: serverTimestamp(), updatedBy: user.username });
   // Writes are fire-and-forget so the UI stays instant offline; failures surface as a toast.
+  /**
+   * onSnapshot that re-subscribes after an error. A listener can be refused if it starts a moment
+   * before the write that grants access (creating/joining a space) reaches the server; Firestore
+   * never retries a failed listener by itself.
+   */
+  function listen<T>(target: DocumentReference | Query, next: (snap: T) => void, onGiveUp?: () => void): () => void {
+    let unsub: (() => void) | null = null;
+    let stopped = false;
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const start = () => {
+      unsub = onSnapshot(target as never, (snap: unknown) => { tries = 0; next(snap as T); }, (err: Error) => {
+        unsub = null;
+        if (stopped) return;
+        if (tries++ < 8) timer = setTimeout(start, Math.min(500 * 2 ** tries, 15000));
+        else { console.warn('listener gave up', err); onGiveUp?.(); }
+      });
+    };
+    start();
+    return () => { stopped = true; clearTimeout(timer); unsub?.(); };
+  }
+
   const commit = (b: ReturnType<typeof writeBatch>) => {
     b.commit().catch((e) => window.dispatchEvent(new CustomEvent('backend-error', { detail: e })));
   };
@@ -100,7 +126,8 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
     },
 
     onProfile(uid, cb) {
-      return onSnapshot(doc(db, 'users', uid), (s) => {
+      return listen<DocumentSnapshot>(doc(db, 'users', uid), (s) => {
+        if (s.metadata.hasPendingWrites) return; // wait until the server has accepted a create/join
         if (!s.exists()) return cb(null);
         const d = s.data();
         cb({ username: d.username, spaceId: d.spaceId ?? null });
@@ -159,7 +186,7 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
     },
 
     onSpace(spaceId, cb) {
-      return onSnapshot(doc(db, 'spaces', spaceId), (s) => {
+      return listen<DocumentSnapshot>(doc(db, 'spaces', spaceId), (s) => {
         if (!s.exists()) return cb(null);
         const d = s.data();
         cb({ id: s.id, name: d.name, ownerId: d.ownerId, members: d.members, memberNames: d.memberNames ?? {}, inviteCode: d.inviteCode });
@@ -173,7 +200,7 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
     },
 
     onLists(spaceId, cb) {
-      return onSnapshot(query(listsCol(spaceId), orderBy('createdAt', 'asc')), (s) => {
+      return listen<QuerySnapshot>(query(listsCol(spaceId), orderBy('createdAt', 'asc')), (s) => {
         cb(s.docs.map((d) => {
           const x = d.data({ serverTimestamps: 'estimate' });
           return {
@@ -209,7 +236,7 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
     },
 
     onItems(spaceId, listId, cb) {
-      return onSnapshot(query(itemsCol(spaceId, listId), orderBy('order', 'asc')), (s) => {
+      return listen<QuerySnapshot>(query(itemsCol(spaceId, listId), orderBy('order', 'asc')), (s) => {
         cb(s.docs.map((d) => {
           const x = d.data({ serverTimestamps: 'estimate' });
           return {

@@ -14,12 +14,15 @@ const PASS = 'hunter22';
 
 let shared: BrowserContext | null = null;
 async function phone(browser: Browser): Promise<Page> {
+  let page: Page;
   if (MODE === 'fake') {
     shared ??= await browser.newContext(test.info().project.use);
-    return shared.newPage();
+    page = await shared.newPage();
+  } else {
+    page = await (await browser.newContext(test.info().project.use)).newPage();
   }
-  const ctx = await browser.newContext(test.info().project.use);
-  return ctx.newPage();
+  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log(`[browser ${m.type()}] ${m.text()}`); });
+  return page;
 }
 const shot = (p: Page, name: string) => p.screenshot({ path: `${SHOTS}/${name}.png`, animations: 'disabled' });
 

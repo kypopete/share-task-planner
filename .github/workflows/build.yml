@@ -33,6 +33,9 @@ jobs:
       - name: Rules tests + two-user end-to-end test against Firebase emulators
         run: npx -y $FIREBASE_TOOLS emulators:exec --only auth,firestore --project demo-planner "node --test tests/rules/rules.test.mjs && npx playwright test"
         env: { VITE_BACKEND: emulator }
+      - name: Show failure context
+        if: failure()
+        run: find test-results -name error-context.md -exec sed -n '/# Page snapshot/,/# Test source/p' {} \; || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -152,6 +152,7 @@ export function createFakeBackend(): Backend {
     async deleteItem(spaceId, listId, user, item) {
       mutate((db) => { delete db.items[listId]?.[item.id]; recount(db, spaceId, listId, user.username); });
     },
+    repairCounts() { /* fake backend recounts exactly on every write */ },
     async clearCompleted(spaceId, listId, user) {
       mutate((db) => {
         const its = db.items[listId] ?? {};

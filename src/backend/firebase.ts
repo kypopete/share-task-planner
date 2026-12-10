@@ -80,24 +80,20 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
   const listDoc = (spaceId: string, listId: string) => doc(db, 'spaces', spaceId, 'lists', listId);
   const itemsCol = (spaceId: string, listId: string) => collection(db, 'spaces', spaceId, 'lists', listId, 'items');
   const touch = (user: SessionUser) => ({ updatedAt: serverTimestamp(), updatedBy: user.username });
-  // Writes are fire-and-forget so the UI stays instant offline; failures surface as a toast.
   /**
-   * onSnapshot that re-subscribes after an error. A listener can be refused if it starts a moment
-   * before the write that grants access (creating/joining a space) reaches the server; Firestore
-   * never retries a failed listener by itself.
+   * onSnapshot that keeps retrying after an error. A listener can be refused if it starts a moment
+   * before the write that grants access (creating/joining a space) reaches the server, and
+   * Firestore never retries a failed listener by itself.
    */
-  function listen<T>(target: DocumentReference | Query, next: (snap: T) => void, onGiveUp?: () => void, includeMetadataChanges = false): () => void {
-    let unsub: (() => void) | null = null;
-    let stopped = false;
-    let tries = 0;
+  function listen<T>(target: DocumentReference | Query, next: (snap: T) => void, includeMetadataChanges = false): () => void {
+    let unsub: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    let delay = 500;
     const start = () => {
-      unsub = onSnapshot(target as never, { includeMetadataChanges } as never, (snap: unknown) => { tries = 0; next(snap as T); }, (err: Error) => {
-        unsub = null;
-        if (stopped) return;
-        if (tries++ < 8) timer = setTimeout(start, Math.min(500 * 2 ** tries, 15000));
-        else { console.warn('listener gave up', err); onGiveUp?.(); }
-      });
+      unsub = onSnapshot(target as never, { includeMetadataChanges } as never,
+        (snap: unknown) => { delay = 500; next(snap as T); },
+        () => { if (!stopped) { timer = setTimeout(start, delay); delay = Math.min(delay * 2, 15000); } });
     };
     start();
     return () => { stopped = true; clearTimeout(timer); unsub?.(); };
@@ -167,17 +163,14 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
           ?? { sub: 'google-demo', email: 'demo@example.com' };
         await signInWithCredential(auth, GoogleAuthProvider.credential(JSON.stringify({ ...acct, email_verified: true })));
       } else if (Capacitor.isNativePlatform()) {
-        const started = Date.now();
+        const picker = NativeGoogle.signIn({ webClientId: googleWebClientId });
+        const timeout = new Promise<never>((_, rej) => setTimeout(() => rej({ code: 'TIMEOUT', message: 'no answer from Google after 90s' }), 90_000));
         let idToken: string;
         try {
-          ({ idToken } = await NativeGoogle.signIn({ webClientId: googleWebClientId }));
+          ({ idToken } = await Promise.race([picker, timeout]));
         } catch (e) {
           const err = e as { code?: string; message?: string };
-          // A "cancel" that arrives before anyone could have tapped anything is Google refusing the app
-          // (fingerprint / client ID mismatch), not the user backing out.
-          if (err.code === 'CANCELLED' && Date.now() - started > 2500) throw new Error('CANCELLED');
-          if (err.code === 'NO_GOOGLE_ACCOUNT') throw new Error(`NO_GOOGLE_ACCOUNT (${err.message})`);
-          throw new Error(`GOOGLE_REFUSED ${err.message ?? ''}`);
+          throw new Error(`GOOGLE_${err.code ?? 'ERROR'} ${err.message ?? ''}`);
         }
         try {
           await signInWithCredential(auth, GoogleAuthProvider.credential(idToken));
@@ -207,11 +200,10 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
         const d = s.data();
         claimLegacyUsername(uid, d.username);
         cb({ username: d.username, spaceId: d.spaceId ?? null });
-      }, () => cb(null), true);
+      }, true);
     },
 
     onConnection(cb) {
-      // Firestore exposes sync state via snapshot metadata; we watch a cheap doc-free signal using navigator.
       const fire = () => cb(navigator.onLine);
       window.addEventListener('online', fire);
       window.addEventListener('offline', fire);
@@ -266,7 +258,7 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
         if (!s.exists()) return cb(null);
         const d = s.data();
         cb({ id: s.id, name: d.name, ownerId: d.ownerId, members: d.members, memberNames: d.memberNames ?? {}, inviteCode: d.inviteCode });
-      }, () => cb(null));
+      });
     },
 
     async renameSpace(spaceId, name) {
@@ -353,6 +345,12 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
       const b = writeBatch(db);
       b.delete(doc(itemsCol(spaceId, listId), item.id));
       b.update(listDoc(spaceId, listId), { total: increment(-1), doneCount: increment(item.done ? -1 : 0), ...touch(user) });
+      commit(b);
+    },
+
+    repairCounts(spaceId, listId, total, doneCount) {
+      const b = writeBatch(db);
+      b.update(listDoc(spaceId, listId), { total, doneCount });
       commit(b);
     },
 

@@ -393,6 +393,14 @@ function ListDetail({ list, user, spaceId, space, addInputRef, onBack, onToast }
 
   const todo = useMemo(() => items?.filter((i) => !i.done) ?? [], [items]);
   const done = useMemo(() => (items?.filter((i) => i.done) ?? []).sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0)), [items]);
+
+  // If the list's cached counts disagree with its items for a couple of seconds, fix them.
+  const drift = items !== null && (items.length !== list.total || done.length !== list.doneCount);
+  useEffect(() => {
+    if (!drift || !items) return;
+    const t = setTimeout(() => backend.repairCounts(spaceId, list.id, items.length, done.length), 2000);
+    return () => clearTimeout(t);
+  }, [drift, items, list.total, list.doneCount]);
   const g = GRADIENTS[list.color % GRADIENTS.length];
   const total = items?.length ?? list.total;
   const doneN = items ? done.length : list.doneCount;
@@ -562,7 +570,6 @@ function Settings({ user }: { user: SessionUser }) {
       <header class="top"><h1 class="title">Settings</h1></header>
       <section class="card plain">
         <div class="row"><span>Signed in as</span><strong data-testid="me">{user.username}</strong></div>
-        <div class="row"><span>Sync</span><strong>{backend.kind === 'firebase' ? 'Firebase' : backend.kind}</strong></div>
       </section>
       <button class="btn ghost" onClick={() => backend.signOut()} data-testid="sign-out">Sign out</button>
     </>

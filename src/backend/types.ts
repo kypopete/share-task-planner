@@ -71,6 +71,8 @@ export interface Backend {
   setItemDone(spaceId: string, listId: string, user: SessionUser, item: Item, done: boolean): Promise<void>;
   deleteItem(spaceId: string, listId: string, user: SessionUser, item: Item): Promise<void>;
   clearCompleted(spaceId: string, listId: string, user: SessionUser, items: Item[]): Promise<void>;
+  /** Overwrite a list's cached counts (they can drift if two people tick the same item at once). */
+  repairCounts(spaceId: string, listId: string, total: number, doneCount: number): void;
 }
 
 export const USERNAME_RE = /^[a-z0-9_]{3,20}$/;
@@ -89,9 +91,10 @@ export function friendlyError(e: unknown): string {
   if (code.includes('weak-password') || msg.includes('WEAK_PASSWORD')) return 'Password needs at least 6 characters.';
   if (code.includes('network-request-failed')) return 'No connection. Try again when you are online.';
   if (msg.includes('BAD_CODE')) return 'That invite code didn’t work.';
-  if (msg === 'CANCELLED' || code.includes('popup-closed') || code.includes('cancelled-popup')) return '';
-  if (msg.includes('NO_GOOGLE_ACCOUNT')) return `Google found no usable account. If the phone has one, Firebase’s Android fingerprint may not match yet. ${msg}`;
-  if (msg.includes('GOOGLE_REFUSED')) return `Google refused the sign-in. Usually the Android app’s SHA fingerprint or the Web client ID in Firebase doesn’t match (new fingerprints can take a few minutes). Details: ${msg.replace('GOOGLE_REFUSED', '').trim()}`;
+  if (code.includes('popup-closed') || code.includes('cancelled-popup')) return '';
+  if (msg.startsWith('GOOGLE_CANCELLED')) return `Google sign-in was cancelled. If you didn’t cancel it, Google refused the app (${msg.slice(17)})`;
+  if (msg.startsWith('GOOGLE_NO_GOOGLE_ACCOUNT')) return `Google offered no account to use (${msg.slice(25)})`;
+  if (msg.startsWith('GOOGLE_')) return `Google sign-in failed: ${msg.slice(msg.indexOf(' ') + 1)}`;
   if (code.includes('permission-denied')) return 'The server refused that. Are the latest Firestore rules published?';
   return msg.replace(/^Firebase:\s*/, '');
 }

@@ -1,7 +1,7 @@
 // In-browser stand-in for Firebase, used only for local development and the quick local test run.
 // Data lives in localStorage (shared between tabs, so two tabs act as two phones); the signed-in user
 // lives in sessionStorage (per tab). Mirrors the Firestore rules' membership checks.
-import { makeInviteCode, normaliseUsername, type Backend, type Item, type Space, type TaskList } from './types';
+import { makeInviteCode, normaliseUsername, type Activity, type ActivityType, type Backend, type Ctx, type Item, type ListRef, type Reminder, type Space, type TaskList } from './types';
 
 interface DB {
   accounts: Record<string, { uid: string; password: string }>;
@@ -10,6 +10,8 @@ interface DB {
   spaces: Record<string, Omit<Space, 'id'>>;
   lists: Record<string, Record<string, Omit<TaskList, 'id'>>>;
   items: Record<string, Record<string, Omit<Item, 'id'>>>;
+  activity: Record<string, Activity[]>;
+  reminders: Record<string, Record<string, Omit<Reminder, 'itemId'>>>;
 }
 
 const KEY = 'fake-db-v1';
@@ -18,7 +20,7 @@ const load = (): DB => {
     const raw = localStorage.getItem(KEY);
     if (raw) return JSON.parse(raw);
   } catch { /* ignore */ }
-  return { accounts: {}, users: {}, invites: {}, spaces: {}, lists: {}, items: {} };
+  return { accounts: {}, users: {}, invites: {}, spaces: {}, lists: {}, items: {}, activity: {}, reminders: {} };
 };
 const id = () => Math.random().toString(36).slice(2, 12);
 
@@ -27,6 +29,7 @@ export function createFakeBackend(): Backend {
   const emit = () => listeners.forEach((l) => l());
   const mutate = (fn: (db: DB) => void) => {
     const db = load();
+    db.activity ??= {}; db.reminders ??= {};
     fn(db);
     localStorage.setItem(KEY, JSON.stringify(db));
     queueMicrotask(emit);
@@ -81,7 +84,7 @@ export function createFakeBackend(): Backend {
     },
     async signOut() { setSession(null); },
     onProfile(uid, cb) { return sub(() => cb(load().users[uid] ?? null)); },
-    onConnection(cb) { cb(true); return () => {}; },
+    onSyncState(cb) { cb({ online: true, pending: 0 }); return () => {}; },
 
     async createSpace(user, name) {
       const sid = 's_' + id();
@@ -113,54 +116,131 @@ export function createFakeBackend(): Backend {
       return sub(() => {
         const db = load();
         if (!isMember(db, spaceId)) return cb([]);
-        cb(Object.entries(db.lists[spaceId] ?? {}).map(([k, v]) => ({ id: k, ...v })).sort((a, b) => a.createdAt - b.createdAt));
+        cb(Object.entries(db.lists[spaceId] ?? {}).map(([k, v]) => ({ id: k, ...v })).sort((a, b) => a.order - b.order));
       });
     },
-    async createList(spaceId, user, name, color) {
+    createList(c, name, color) {
       const lid = 'l_' + id();
       const now = Date.now();
       mutate((db) => {
-        (db.lists[spaceId] ??= {})[lid] = { name: name.trim(), color, total: 0, doneCount: 0, createdBy: user.username, createdAt: now, updatedAt: now, updatedBy: user.username };
+        (db.lists[c.spaceId] ??= {})[lid] = { name: name.trim(), color, total: 0, doneCount: 0, createdBy: c.user.username, createdAt: now, updatedAt: now, updatedBy: c.user.username, order: now };
+        log(db, c, { id: lid, name: name.trim() }, 'list_created');
       });
       return lid;
     },
-    async renameList(spaceId, listId, user, name) {
-      mutate((db) => { const l = db.lists[spaceId]?.[listId]; if (l) Object.assign(l, { name: name.trim(), updatedAt: Date.now(), updatedBy: user.username }); });
+    renameList(c, list, name) {
+      mutate((db) => {
+        const l = db.lists[c.spaceId]?.[list.id];
+        if (l) Object.assign(l, { name: name.trim(), updatedAt: Date.now(), updatedBy: c.user.username });
+        log(db, c, list, 'list_renamed', name.trim());
+      });
     },
-    async deleteList(spaceId, listId) {
-      mutate((db) => { delete db.lists[spaceId]?.[listId]; delete db.items[listId]; });
+    async deleteList(c, list) {
+      const items = Object.entries(load().items[list.id] ?? {}).map(([k, v]) => ({ id: k, ...v }));
+      mutate((db) => {
+        delete db.lists[c.spaceId]?.[list.id];
+        delete db.items[list.id];
+        for (const i of items) delete db.reminders[c.spaceId]?.[i.id];
+        log(db, c, list, 'list_deleted');
+      });
+      return items;
+    },
+    restoreList(c, list, items) {
+      mutate((db) => {
+        const { id: lid, ...rest } = list;
+        (db.lists[c.spaceId] ??= {})[lid] = rest;
+        db.items[lid] = Object.fromEntries(items.map(({ id: iid, ...v }) => [iid, v]));
+        recount(db, c.spaceId, lid, c.user.username);
+        restoreReminders(db, c, list, items);
+        log(db, c, list, 'list_restored');
+      });
+    },
+    reorderList(c, listId, order) {
+      mutate((db) => { const l = db.lists[c.spaceId]?.[listId]; if (l) l.order = order; });
     },
     onItems(_spaceId, listId, cb) {
       return sub(() => cb(Object.entries(load().items[listId] ?? {}).map(([k, v]) => ({ id: k, ...v })).sort((a, b) => a.order - b.order)));
     },
-    async addItem(spaceId, listId, user, text) {
+    addItem(c, list, text) {
       mutate((db) => {
-        (db.items[listId] ??= {})['i_' + id()] = { text: text.trim(), done: false, doneBy: null, doneAt: null, createdBy: user.username, createdAt: Date.now(), order: Date.now() };
-        recount(db, spaceId, listId, user.username);
+        (db.items[list.id] ??= {})['i_' + id()] = { text: text.trim(), done: false, doneBy: null, doneAt: null, createdBy: c.user.username, createdAt: Date.now(), order: Date.now() + Math.random(), remindAt: null };
+        recount(db, c.spaceId, list.id, c.user.username);
+        log(db, c, list, 'item_added', text.trim());
       });
     },
-    async editItem(spaceId, listId, user, itemId, text) {
-      mutate((db) => { const it = db.items[listId]?.[itemId]; if (it) it.text = text.trim(); recount(db, spaceId, listId, user.username); });
-    },
-    async setItemDone(spaceId, listId, user, item, done) {
+    editItem(c, list, item, text) {
       mutate((db) => {
-        const it = db.items[listId]?.[item.id];
-        if (it) Object.assign(it, done ? { done: true, doneBy: user.username, doneAt: Date.now() } : { done: false, doneBy: null, doneAt: null });
-        recount(db, spaceId, listId, user.username);
+        const it = db.items[list.id]?.[item.id];
+        if (it) it.text = text.trim();
+        const r = db.reminders[c.spaceId]?.[item.id];
+        if (r) r.text = text.trim();
+        recount(db, c.spaceId, list.id, c.user.username);
+        log(db, c, list, 'item_edited', text.trim());
       });
     },
-    async deleteItem(spaceId, listId, user, item) {
-      mutate((db) => { delete db.items[listId]?.[item.id]; recount(db, spaceId, listId, user.username); });
+    setItemDone(c, list, item, done) {
+      mutate((db) => {
+        const it = db.items[list.id]?.[item.id];
+        if (it) Object.assign(it, done ? { done: true, doneBy: c.user.username, doneAt: Date.now(), remindAt: null } : { done: false, doneBy: null, doneAt: null });
+        if (done) delete db.reminders[c.spaceId]?.[item.id];
+        recount(db, c.spaceId, list.id, c.user.username);
+        log(db, c, list, done ? 'item_done' : 'item_undone', item.text);
+      });
+    },
+    deleteItems(c, list, items) {
+      mutate((db) => {
+        for (const i of items) { delete db.items[list.id]?.[i.id]; delete db.reminders[c.spaceId]?.[i.id]; }
+        recount(db, c.spaceId, list.id, c.user.username);
+        log(db, c, list, 'items_deleted', items.length === 1 ? items[0].text : String(items.length));
+      });
+    },
+    restoreItems(c, list, items) {
+      mutate((db) => {
+        const its = (db.items[list.id] ??= {});
+        for (const { id: iid, ...v } of items) its[iid] = v;
+        recount(db, c.spaceId, list.id, c.user.username);
+        restoreReminders(db, c, list, items);
+        log(db, c, list, 'items_restored', items.length === 1 ? items[0].text : String(items.length));
+      });
+    },
+    uncheckAll(c, list, items) {
+      const n = items.filter((i) => i.done).length;
+      mutate((db) => {
+        for (const it of Object.values(db.items[list.id] ?? {})) Object.assign(it, { done: false, doneBy: null, doneAt: null });
+        recount(db, c.spaceId, list.id, c.user.username);
+        log(db, c, list, 'unchecked_all', String(n));
+      });
+    },
+    reorderItem(_c, listId, itemId, order) {
+      mutate((db) => { const it = db.items[listId]?.[itemId]; if (it) it.order = order; });
+    },
+    setReminder(c, list, item, at) {
+      mutate((db) => {
+        const it = db.items[list.id]?.[item.id];
+        if (it) it.remindAt = at;
+        const rs = (db.reminders[c.spaceId] ??= {});
+        if (at == null) delete rs[item.id];
+        else { rs[item.id] = { listId: list.id, listName: list.name, text: item.text, at, by: c.user.username }; log(db, c, list, 'reminder_set', item.text); }
+      });
     },
     repairCounts() { /* fake backend recounts exactly on every write */ },
-    async clearCompleted(spaceId, listId, user) {
-      mutate((db) => {
-        const its = db.items[listId] ?? {};
-        for (const k of Object.keys(its)) if (its[k].done) delete its[k];
-        recount(db, spaceId, listId, user.username);
-      });
+    onActivity(spaceId, cb) {
+      return sub(() => { const db = load(); cb(isMember(db, spaceId) ? (db.activity?.[spaceId] ?? []).slice(0, 80) : []); });
+    },
+    onReminders(spaceId, cb) {
+      return sub(() => cb(Object.entries(load().reminders?.[spaceId] ?? {}).map(([k, v]) => ({ itemId: k, ...v }))));
     },
   };
+}
+
+function log(db: DB, c: Ctx, list: ListRef, type: ActivityType, text = '') {
+  (db.activity[c.spaceId] ??= []).unshift({ id: 'a_' + Math.random().toString(36).slice(2, 10), type, by: c.user.username, at: Date.now(), listId: list.id, listName: list.name, text });
+  db.activity[c.spaceId].length = Math.min(db.activity[c.spaceId].length, 200);
+}
+
+function restoreReminders(db: DB, c: Ctx, list: ListRef, items: Item[]) {
+  const rs = (db.reminders[c.spaceId] ??= {});
+  for (const i of items) if (i.remindAt && i.remindAt > Date.now() && !i.done) rs[i.id] = { listId: list.id, listName: list.name, text: i.text, at: i.remindAt, by: c.user.username };
 }
 
 function recount(db: DB, spaceId: string, listId: string, by: string) {

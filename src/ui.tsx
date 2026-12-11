@@ -1,0 +1,102 @@
+// Small shared building blocks: icons, progress ring, bottom sheets.
+import { useEffect, useRef, useState } from 'preact/hooks';
+import type { ComponentChildren } from 'preact';
+import { Dots } from './dots';
+import { GRADIENTS } from './util';
+
+export function Icon({ name }: { name: string }) {
+  const p: Record<string, ComponentChildren> = {
+    home: <><path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z" /><path d="M9 15.5c1.8 1.4 4.2 1.4 6 0" /></>,
+    people: <><circle cx="9" cy="9" r="3.2" /><path d="M3.5 19c.6-3 2.8-4.6 5.5-4.6s4.9 1.6 5.5 4.6" /><circle cx="16.5" cy="8" r="2.6" /><path d="M15.5 13.2c2.6-.3 4.5 1.2 5 4" /></>,
+    clock: <><circle cx="12" cy="12" r="8" /><path d="M12 7.5V12l3 2" /></>,
+    gear: <><circle cx="12" cy="12" r="3" /><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8" /></>,
+    plus: <><circle cx="12" cy="12" r="9" /><path d="M12 8v8M8 12h8" /></>,
+    back: <path d="M15 5l-7 7 7 7" />,
+    dots: <><circle cx="5" cy="12" r="1.3" /><circle cx="12" cy="12" r="1.3" /><circle cx="19" cy="12" r="1.3" /></>,
+    check: <path d="M5 12.5l4.2 4.2L19 7" />,
+    pen: <path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" />,
+    trash: <path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" />,
+    up: <path d="M6 15l6-6 6 6" />,
+    down: <path d="M6 9l6 6 6-6" />,
+    bell: <><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z" /><path d="M10 20.5a2 2 0 0 0 4 0" /></>,
+    reset: <><path d="M4 12a8 8 0 1 0 2.4-5.7" /><path d="M4 4v4.5h4.5" /></>,
+    grip: <><circle cx="9" cy="7" r="1" /><circle cx="15" cy="7" r="1" /><circle cx="9" cy="12" r="1" /><circle cx="15" cy="12" r="1" /><circle cx="9" cy="17" r="1" /><circle cx="15" cy="17" r="1" /></>,
+  };
+  return <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{p[name]}</svg>;
+}
+
+export function GoogleG() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 48 48" aria-hidden="true">
+      <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/>
+      <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/>
+      <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/>
+      <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/>
+    </svg>
+  );
+}
+
+/** Progress ring; a full ring shows a tick. */
+export function Ring({ value, size = 64 }: { value: number; size?: number }) {
+  const r = 26, c = 2 * Math.PI * r;
+  const full = value >= 1;
+  return (
+    <svg class="ring" width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
+      <circle cx="32" cy="32" r={r} fill={full ? '#fff' : 'none'} stroke="rgba(255,255,255,.25)" stroke-width="7" />
+      {!full && <circle cx="32" cy="32" r={r} fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round"
+        stroke-dasharray={`${c * value} ${c}`} transform="rotate(-90 32 32)" />}
+      {full && <path d="M21 33l7.5 7.5L44 25" fill="none" stroke="#1a1030" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" />}
+    </svg>
+  );
+}
+
+export function Splash() {
+  return <div class="splash"><Dots text="..." size={10} className="pulse" label="Loading" /></div>;
+}
+
+export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ComponentChildren }) {
+  return (
+    <div class="sheet-wrap" onClick={onClose}>
+      <div class="sheet" role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
+        <i class="grabber" />
+        <h2>{title}</h2>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export function NameSheet({ title, initial, cta, onSubmit, onClose }: { title: string; initial: string; cta: string; onSubmit: (n: string) => void; onClose: () => void }) {
+  const [name, setName] = useState(initial);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => { ref.current?.focus(); ref.current?.select(); }, []);
+  return (
+    <Sheet title={title} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) onSubmit(name); }}>
+        <input ref={ref} class="sheet-input" data-testid="name-input" value={name} maxLength={60} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+        <button class="btn primary" type="submit" disabled={!name.trim()} data-testid="name-submit">{cta}</button>
+      </form>
+    </Sheet>
+  );
+}
+
+export function NewListSheet({ onCreate, onClose }: { onCreate: (name: string, color: number) => void; onClose: () => void }) {
+  const [name, setName] = useState('');
+  const [color, setColor] = useState(0);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => { ref.current?.focus(); }, []);
+  return (
+    <Sheet title="New list" onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) onCreate(name, color); }}>
+        <input ref={ref} class="sheet-input" data-testid="new-list-name" placeholder="e.g. Weekend jobs" value={name} maxLength={60}
+          onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+        <div class="swatches" role="radiogroup" aria-label="Colour">
+          {GRADIENTS.map((g, i) => (
+            <button type="button" key={g} role="radio" aria-checked={color === i} aria-label={g} class={`swatch grad-${g} ${color === i ? 'on' : ''}`} onClick={() => setColor(i)} />
+          ))}
+        </div>
+        <button class="btn primary" type="submit" disabled={!name.trim()} data-testid="create-list">Create list</button>
+      </form>
+    </Sheet>
+  );
+}

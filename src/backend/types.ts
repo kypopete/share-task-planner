@@ -29,6 +29,8 @@ export interface TaskList {
   createdAt: number;
   updatedAt: number;
   updatedBy: string;
+  /** Sort key; lists made before reordering existed fall back to createdAt. */
+  order: number;
 }
 
 export interface Item {
@@ -40,7 +42,48 @@ export interface Item {
   createdBy: string;
   createdAt: number;
   order: number;
+  /** Shared reminder time (ms) — both phones get a notification. */
+  remindAt: number | null;
 }
+
+export type ActivityType =
+  | 'list_created' | 'list_renamed' | 'list_deleted' | 'list_restored'
+  | 'item_added' | 'item_edited' | 'item_done' | 'item_undone'
+  | 'items_deleted' | 'items_restored' | 'unchecked_all' | 'reminder_set';
+
+export interface Activity {
+  id: string;
+  type: ActivityType;
+  by: string;
+  at: number;
+  listId: string;
+  listName: string;
+  /** Item text, new list name, or a count for bulk actions. */
+  text: string;
+}
+
+export interface Reminder {
+  itemId: string;
+  listId: string;
+  listName: string;
+  text: string;
+  at: number;
+  by: string;
+}
+
+export interface SyncState {
+  online: boolean;
+  /** Changes made on this phone that the server hasn't confirmed yet. */
+  pending: number;
+}
+
+/** Who is acting, in which space. */
+export interface Ctx {
+  spaceId: string;
+  user: SessionUser;
+}
+/** Enough of a list to label activity entries. */
+export type ListRef = Pick<TaskList, 'id' | 'name'>;
 
 export interface Backend {
   readonly kind: 'firebase' | 'emulator' | 'fake';
@@ -53,7 +96,7 @@ export interface Backend {
   chooseUsername(uid: string, username: string): Promise<void>;
   signOut(): Promise<void>;
   onProfile(uid: string, cb: (p: Profile | null) => void): Unsub;
-  onConnection(cb: (online: boolean) => void): Unsub;
+  onSyncState(cb: (s: SyncState) => void): Unsub;
 
   createSpace(user: SessionUser, name: string): Promise<void>;
   joinSpace(user: SessionUser, code: string): Promise<void>;
@@ -61,18 +104,28 @@ export interface Backend {
   renameSpace(spaceId: string, name: string): Promise<void>;
 
   onLists(spaceId: string, cb: (lists: TaskList[]) => void): Unsub;
-  createList(spaceId: string, user: SessionUser, name: string, color: number): Promise<string>;
-  renameList(spaceId: string, listId: string, user: SessionUser, name: string): Promise<void>;
-  deleteList(spaceId: string, listId: string): Promise<void>;
+  createList(c: Ctx, name: string, color: number): string;
+  renameList(c: Ctx, list: ListRef, name: string): void;
+  /** Deletes the list and its items; returns the items so the deletion can be undone. */
+  deleteList(c: Ctx, list: TaskList): Promise<Item[]>;
+  restoreList(c: Ctx, list: TaskList, items: Item[]): void;
+  reorderList(c: Ctx, listId: string, order: number): void;
 
   onItems(spaceId: string, listId: string, cb: (items: Item[]) => void): Unsub;
-  addItem(spaceId: string, listId: string, user: SessionUser, text: string): Promise<void>;
-  editItem(spaceId: string, listId: string, user: SessionUser, itemId: string, text: string): Promise<void>;
-  setItemDone(spaceId: string, listId: string, user: SessionUser, item: Item, done: boolean): Promise<void>;
-  deleteItem(spaceId: string, listId: string, user: SessionUser, item: Item): Promise<void>;
-  clearCompleted(spaceId: string, listId: string, user: SessionUser, items: Item[]): Promise<void>;
+  addItem(c: Ctx, list: ListRef, text: string): void;
+  editItem(c: Ctx, list: ListRef, item: Item, text: string): void;
+  setItemDone(c: Ctx, list: ListRef, item: Item, done: boolean): void;
+  /** Delete one item or many (clear completed). Undo with restoreItems. */
+  deleteItems(c: Ctx, list: ListRef, items: Item[]): void;
+  restoreItems(c: Ctx, list: ListRef, items: Item[]): void;
+  uncheckAll(c: Ctx, list: ListRef, items: Item[]): void;
+  reorderItem(c: Ctx, listId: string, itemId: string, order: number): void;
+  setReminder(c: Ctx, list: ListRef, item: Item, at: number | null): void;
   /** Overwrite a list's cached counts (they can drift if two people tick the same item at once). */
   repairCounts(spaceId: string, listId: string, total: number, doneCount: number): void;
+
+  onActivity(spaceId: string, cb: (a: Activity[]) => void): Unsub;
+  onReminders(spaceId: string, cb: (r: Reminder[]) => void): Unsub;
 }
 
 export const USERNAME_RE = /^[a-z0-9_]{3,20}$/;

@@ -64,6 +64,23 @@ service cloud.firestore {
           && request.resource.data.members.size() <= 10)
       );
 
+      // Who did what, for the Activity tab. Append-only: nobody can edit or delete history.
+      match /activity/{entryId} {
+        allow read: if isMember(spaceId);
+        allow create: if isMember(spaceId)
+          && request.resource.data.keys().hasOnly(['type', 'by', 'at', 'listId', 'listName', 'text'])
+          && request.resource.data.by == get(spacePath(spaceId)).data.memberNames[me()]
+          && request.resource.data.text is string && request.resource.data.text.size() <= 200;
+      }
+
+      // Shared reminders (one per item); every member's phone schedules a notification.
+      match /reminders/{itemId} {
+        allow read, delete: if isMember(spaceId);
+        allow create, update: if isMember(spaceId)
+          && request.resource.data.keys().hasOnly(['listId', 'listName', 'text', 'at', 'by'])
+          && request.resource.data.at is timestamp;
+      }
+
       match /lists/{listId} {
         allow read, delete: if isMember(spaceId);
         allow create, update: if isMember(spaceId) && shortText(request.resource.data.name, 60);

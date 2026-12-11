@@ -114,24 +114,63 @@ step('Android ticks Milk; Sam sees it');
 await phone.locator('[data-testid="item"][data-text="Milk"] [data-testid="check"]').click();
 await sam.getByTestId('done').getByText(`✓ ${PETE}`).waitFor(T);
 
+step('Swipe left to delete on Android, then Undo; Sam sees both');
+{
+  const row = phone.locator('[data-testid="item"][data-text="Bread (added offline)"]');
+  const b = await row.boundingBox();
+  const y = b.y + b.height / 2, x = b.x + b.width / 2;
+  await phone.mouse.move(x, y);
+  await phone.mouse.down();
+  for (let i = 1; i <= 10; i++) await phone.mouse.move(x - 16 * i, y + 1);
+  await phone.mouse.up();
+  await sam.locator('[data-testid="item"][data-text="Bread (added offline)"]').waitFor({ state: 'detached', ...T });
+  await phone.getByTestId('undo-bar').waitFor(T);
+  adbShot('05-swipe-delete-undo-bar');
+  await phone.getByTestId('undo').click();
+  await sam.locator('[data-testid="item"][data-text="Bread (added offline)"]').waitFor(T);
+}
+
+step('Set a shared reminder on Android and check Android scheduled the alarm');
+await phone.getByTestId('add-input').fill('Call the vet');
+await phone.getByTestId('add-btn').click();
+await phone.locator('[data-testid="item"][data-text="Call the vet"] [data-testid="item-text"]').click();
+await phone.getByTestId('reminder-btn').dispatchEvent('pointerdown');
+await phone.getByTestId('reminder-option').first().click();
+await phone.locator('[data-testid="item"][data-text="Call the vet"] [data-testid="reminder-chip"]').waitFor(T);
+await sam.locator('[data-testid="item"][data-text="Call the vet"] [data-testid="reminder-chip"]').waitFor(T);
+await retry(() => {
+  const alarms = sh(`adb shell dumpsys alarm | grep -c ${PKG} || true`);
+  if (Number(alarms) < 1) throw new Error('no alarm scheduled yet');
+  console.log('alarms scheduled for the app:', alarms);
+}, 20);
+await sleep(500);
+adbShot('06-reminder-set');
+
 step('Home screen on Android');
 await phone.getByTestId('back').click();
-await phone.locator('[data-testid="list-card"][data-name="Groceries"]').getByRole('img', { name: '2 of 3 done' }).waitFor(T);
+await phone.locator('[data-testid="list-card"][data-name="Groceries"]').getByRole('img', { name: '2 of 4 done' }).waitFor(T);
 await sleep(500);
-adbShot('05-android-home');
+adbShot('07-android-home');
+
+step('Activity tab on Android shows Sam\'s changes');
+await phone.getByTestId('nav-clock').click();
+await phone.getByTestId('activity').getByText(`${SAM}`).first().waitFor(T);
+await sleep(400);
+adbShot('08-android-activity');
+await phone.getByTestId('nav-home').click();
 
 step('App survives a restart and stays signed in');
 const phone2 = await launchApp();
 await sleep(5000);
 console.log('after restart, screen says:', JSON.stringify((await phone2.evaluate(() => document.body.innerText)).slice(0, 300)));
-adbShot('06-after-restart');
+adbShot('09-after-restart');
 await phone2.locator('[data-testid="list-card"][data-name="Groceries"]').waitFor(T);
 
 if (EXPECT_UPDATE) {
   step('Update banner appears (a newer release exists on GitHub) and Install hands off to Android');
   await phone2.getByTestId('update-banner').waitFor({ timeout: 60_000 });
   await sleep(500);
-  adbShot('07-update-banner');
+  adbShot('10-update-banner');
   await phone2.getByTestId('update-banner').getByRole('button', { name: 'Install' }).click();
   // Fresh emulator: Android first asks to allow "Install unknown apps" for Planner.
   const resumed = await retry(() => {
@@ -141,7 +180,7 @@ if (EXPECT_UPDATE) {
   }, 20);
   console.log('installer hand-off:', resumed);
   await sleep(1500);
-  adbShot('08-install-permission-prompt');
+  adbShot('11-install-permission-prompt');
 }
 
 await device.close().catch(() => {});

@@ -9,6 +9,8 @@ android {
 
 dependencies {
     implementation project(':capacitor-app')
+    implementation project(':capacitor-haptics')
+    implementation project(':capacitor-local-notifications')
 
 }
 

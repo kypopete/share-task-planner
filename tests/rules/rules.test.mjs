@@ -3,7 +3,7 @@
 import { test, before, after, beforeEach } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { doc, setDoc, getDoc, updateDoc, writeBatch, arrayUnion, deleteDoc } from 'firebase/firestore';
+import { doc, setDoc, getDoc, updateDoc, writeBatch, arrayUnion, deleteDoc, addDoc, collection, serverTimestamp, Timestamp } from 'firebase/firestore';
 
 let env;
 before(async () => {
@@ -85,4 +85,26 @@ test('usernames: claim first, never steal, never rename', async () => {
   await assertSucceeds(updateDoc(doc(sam, 'users/sam'), { spaceId: 's1' }));
   // a Google user can't grab a name that's already claimed
   await assertFails(setDoc(doc(as('g1'), 'usernames/sam'), { uid: 'g1' }));
+});
+
+test('activity: members append as themselves; history is read-only; outsiders see nothing', async () => {
+  await makeSpace();
+  const pete = as('pete');
+  const entry = { type: 'item_done', by: 'pete', at: serverTimestamp(), listId: 'l1', listName: 'Groceries', text: 'Milk' };
+  const ref = await assertSucceeds(addDoc(collection(pete, 'spaces/s1/activity'), entry));
+  await assertFails(addDoc(collection(pete, 'spaces/s1/activity'), { ...entry, by: 'sam' })); // can't pretend to be sam
+  await assertFails(updateDoc(doc(pete, `spaces/s1/activity/${ref.id}`), { text: 'Eggs' }));
+  await assertFails(deleteDoc(doc(pete, `spaces/s1/activity/${ref.id}`)));
+  await assertFails(getDoc(doc(as('eve'), `spaces/s1/activity/${ref.id}`)));
+  await assertFails(addDoc(collection(as('eve'), 'spaces/s1/activity'), { ...entry, by: 'eve' }));
+});
+
+test('reminders: members set and clear them; outsiders cannot', async () => {
+  await makeSpace();
+  const r = { listId: 'l1', listName: 'Groceries', text: 'Milk', at: Timestamp.fromMillis(Date.now() + 3600e3), by: 'pete' };
+  await assertSucceeds(setDoc(doc(as('pete'), 'spaces/s1/reminders/i1'), r));
+  await assertFails(setDoc(doc(as('pete'), 'spaces/s1/reminders/i2'), { ...r, at: 'tomorrow' }));
+  await assertFails(getDoc(doc(as('eve'), 'spaces/s1/reminders/i1')));
+  await assertFails(deleteDoc(doc(as('eve'), 'spaces/s1/reminders/i1')));
+  await assertSucceeds(deleteDoc(doc(as('pete'), 'spaces/s1/reminders/i1')));
 });

@@ -1,0 +1,72 @@
+// Sharing (invite code, people) and Settings (account, app version, updates, sign out).
+import { useState } from 'preact/hooks';
+import { backend, type SessionUser, type Space } from '../backend';
+import { Dots } from '../dots';
+import { Icon, NameSheet } from '../ui';
+import { APP_VERSION, type UpdateInfo } from '../updater';
+
+const AVATAR = ['sunset', 'indigo', 'teal', 'magenta', 'sky'];
+/** Same colour for a person everywhere (people list, activity). */
+export function avatarClass(name: string) {
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) | 0;
+  return `avatar grad-${AVATAR[Math.abs(h) % AVATAR.length]}`;
+}
+
+export function Share({ space, user, onToast }: { space: Space | null; user: SessionUser; onToast: (m: string) => void }) {
+  const [renaming, setRenaming] = useState(false);
+  if (!space) return null;
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(space.inviteCode); onToast('Code copied'); } catch { onToast(space.inviteCode); }
+  };
+  return (
+    <>
+      <header class="top"><h1 class="title">Sharing</h1></header>
+      <section class="card grad-indigo">
+        <span class="label">Space</span>
+        <button class="space-name" onClick={() => setRenaming(true)}>{space.name} <Icon name="pen" /></button>
+        <span class="label">Invite code</span>
+        <div class="code-row">
+          <span class="invite" data-testid="invite-code">{space.inviteCode}</span>
+          <button class="btn light sm" onClick={copy}>Copy</button>
+        </div>
+        <p class="lc-meta">The other person creates an account, picks “Join with a code” and types this in.</p>
+      </section>
+      <h2 class="section-h">People</h2>
+      <ul class="people" data-testid="people">
+        {Object.entries(space.memberNames).map(([uid, name]) => (
+          <li key={uid}><span class={avatarClass(name)}>{name.slice(0, 1).toUpperCase()}</span>{name}{uid === user.uid && <span class="muted small"> (you)</span>}</li>
+        ))}
+      </ul>
+      {renaming && (
+        <NameSheet title="Rename space" initial={space.name} cta="Save" onClose={() => setRenaming(false)}
+          onSubmit={(n) => { backend.renameSpace(space.id, n); setRenaming(false); }} />
+      )}
+    </>
+  );
+}
+
+export function Settings({ user, update, onCheckUpdate }: { user: SessionUser; update: UpdateInfo | null; onCheckUpdate: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <>
+      <header class="top"><h1 class="title">Settings</h1></header>
+      <section class="card plain">
+        <div class="row"><span>Signed in as</span><strong data-testid="me">{user.username}</strong></div>
+      </section>
+      <section class={`card ${update ? 'grad-lime dark-text' : 'grad-sky'}`}>
+        <span class="label">App version</span>
+        <div class="lc-count"><Dots text={APP_VERSION.replace(/[^0-9.]/g, '') || '0'} size={6} label={`Version ${APP_VERSION}`} /></div>
+        <p class="lc-meta" data-testid="version">
+          {update ? `Version ${update.version} is ready — use the banner at the top to install it.` : 'Up to date. New versions show a banner at the top.'}
+        </p>
+        <button class={`btn sm ${update ? 'dark' : 'light'}`} disabled={busy} data-testid="check-update"
+          onClick={async () => { setBusy(true); await onCheckUpdate(); setBusy(false); }}>
+          {busy ? 'Checking…' : 'Check for updates'}
+        </button>
+      </section>
+      {update?.notes && (<><h2 class="section-h">What’s new in {update.version}</h2><pre class="notes">{update.notes}</pre></>)}
+      <button class="btn ghost" onClick={() => backend.signOut()} data-testid="sign-out">Sign out</button>
+    </>
+  );
+}

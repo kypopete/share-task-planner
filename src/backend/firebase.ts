@@ -31,6 +31,7 @@ import {
   arrayUnion,
   query,
   orderBy,
+  limit,
   Timestamp,
   type Firestore,
   type DocumentSnapshot,
@@ -46,6 +47,11 @@ import {
   type Item,
   type SessionUser,
   type TaskList,
+  type Activity,
+  type ActivityType,
+  type Ctx,
+  type ListRef,
+  type Reminder,
 } from './types';
 
 const EMAIL_DOMAIN = 'users.share-task-planner.app';
@@ -121,9 +127,44 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
       .catch(() => {});
   }
 
+  // Writes are fire-and-forget so the UI stays instant offline. `pending` counts writes the server
+  // hasn't confirmed yet (drives the Live / Syncing / Offline pill); failures surface as a toast.
+  let pending = 0;
+  const syncListeners = new Set<() => void>();
+  const emitSync = () => syncListeners.forEach((l) => l());
   const commit = (b: ReturnType<typeof writeBatch>) => {
-    b.commit().catch((e) => window.dispatchEvent(new CustomEvent('backend-error', { detail: e })));
+    pending++; emitSync();
+    b.commit()
+      .catch((e) => window.dispatchEvent(new CustomEvent('backend-error', { detail: e })))
+      .finally(() => { pending--; emitSync(); });
   };
+  /** Activity + reminder docs: a separate batch whose failure is ignored, so the core list
+   *  features keep working even before the Firestore rules that allow them are published. */
+  const sideCommit = (fill: (b: ReturnType<typeof writeBatch>) => void) => {
+    const b = writeBatch(db);
+    fill(b);
+    b.commit().catch((e) => console.warn('activity/reminder write failed', e));
+  };
+  const log = (c: Ctx, list: ListRef, type: ActivityType, text = '') => sideCommit((b) =>
+    b.set(doc(collection(db, 'spaces', c.spaceId, 'activity')),
+      { type, by: c.user.username, at: serverTimestamp(), listId: list.id, listName: list.name, text: text.slice(0, 200) }));
+  const reminderDoc = (spaceId: string, itemId: string) => doc(db, 'spaces', spaceId, 'reminders', itemId);
+  const ts = (ms: number | null) => (ms == null ? null : Timestamp.fromMillis(ms));
+  const itemData = (i: Item) => ({
+    text: i.text, done: i.done, doneBy: i.doneBy, doneAt: ts(i.doneAt), createdBy: i.createdBy,
+    createdAt: ts(i.createdAt), order: i.order, remindAt: ts(i.remindAt),
+  });
+  const toItem = (id: string, x: Record<string, unknown>): Item => ({
+    id, text: x.text as string, done: !!x.done, doneBy: (x.doneBy as string) ?? null, doneAt: x.doneAt ? toMs(x.doneAt) : null,
+    createdBy: x.createdBy as string, createdAt: toMs(x.createdAt), order: (x.order as number) ?? 0,
+    remindAt: x.remindAt ? toMs(x.remindAt) : null,
+  });
+
+  function restoreReminders(c: Ctx, list: ListRef, items: Item[]) {
+    const future = items.filter((i) => i.remindAt && i.remindAt > Date.now() && !i.done);
+    if (future.length) sideCommit((sb) => future.forEach((i) => sb.set(reminderDoc(c.spaceId, i.id),
+      { listId: list.id, listName: list.name, text: i.text, at: Timestamp.fromMillis(i.remindAt!), by: c.user.username })));
+  }
 
   return {
     kind: useEmulator ? 'emulator' : 'firebase',
@@ -201,12 +242,14 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
       }, true);
     },
 
-    onConnection(cb) {
-      const fire = () => cb(navigator.onLine);
+    onSyncState(cb) {
+      const fire = () => cb({ online: navigator.onLine, pending });
+      syncListeners.add(fire);
       window.addEventListener('online', fire);
       window.addEventListener('offline', fire);
       fire();
       return () => {
+        syncListeners.delete(fire);
         window.removeEventListener('online', fire);
         window.removeEventListener('offline', fire);
       };
@@ -267,83 +310,152 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
 
     onLists(spaceId, cb) {
       return listen<QuerySnapshot>(query(listsCol(spaceId), orderBy('createdAt', 'asc')), (s) => {
-        cb(s.docs.map((d) => {
+        const lists = s.docs.map((d) => {
           const x = d.data({ serverTimestamps: 'estimate' });
+          const createdAt = toMs(x.createdAt);
           return {
             id: d.id, name: x.name, color: x.color ?? 0, total: x.total ?? 0, doneCount: x.doneCount ?? 0,
-            createdBy: x.createdBy, createdAt: toMs(x.createdAt), updatedAt: toMs(x.updatedAt), updatedBy: x.updatedBy ?? '',
+            createdBy: x.createdBy, createdAt, updatedAt: toMs(x.updatedAt), updatedBy: x.updatedBy ?? '',
+            order: typeof x.order === 'number' ? x.order : createdAt,
           } satisfies TaskList;
-        }));
+        });
+        cb(lists.sort((a, b) => a.order - b.order));
       });
     },
 
-    async createList(spaceId, user, name, color) {
-      const ref = doc(listsCol(spaceId));
+    createList(c, name, color) {
+      const ref = doc(listsCol(c.spaceId));
       const b = writeBatch(db);
-      b.set(ref, { name: name.trim(), color, total: 0, doneCount: 0, createdBy: user.username, createdAt: serverTimestamp(), ...touch(user) });
-      commit(b); // not awaited: resolves only once the server acks, which never happens offline
+      b.set(ref, { name: name.trim(), color, total: 0, doneCount: 0, createdBy: c.user.username, createdAt: serverTimestamp(), order: Date.now(), ...touch(c.user) });
+      commit(b);
+      log(c, { id: ref.id, name: name.trim() }, 'list_created');
       return ref.id;
     },
 
-    async renameList(spaceId, listId, user, name) {
+    renameList(c, list, name) {
       const b = writeBatch(db);
-      b.update(listDoc(spaceId, listId), { name: name.trim(), ...touch(user) });
+      b.update(listDoc(c.spaceId, list.id), { name: name.trim(), ...touch(c.user) });
       commit(b);
+      log(c, list, 'list_renamed', name.trim());
     },
 
-    async deleteList(spaceId, listId) {
-      const ids = await new Promise<string[]>((res) => {
-        const u = onSnapshot(itemsCol(spaceId, listId), (s) => { u(); res(s.docs.map((d) => d.id)); });
+    async deleteList(c, list) {
+      const items = await new Promise<Item[]>((res) => {
+        const u = onSnapshot(itemsCol(c.spaceId, list.id), (s) => { u(); res(s.docs.map((d) => toItem(d.id, d.data({ serverTimestamps: 'estimate' })))); });
       });
       const b = writeBatch(db);
-      ids.forEach((id) => b.delete(doc(itemsCol(spaceId, listId), id)));
-      b.delete(listDoc(spaceId, listId));
+      items.forEach((i) => b.delete(doc(itemsCol(c.spaceId, list.id), i.id)));
+      b.delete(listDoc(c.spaceId, list.id));
+      commit(b);
+      sideCommit((sb) => items.forEach((i) => { if (i.remindAt) sb.delete(reminderDoc(c.spaceId, i.id)); }));
+      log(c, list, 'list_deleted');
+      return items;
+    },
+
+    restoreList(c, list, items) {
+      const b = writeBatch(db);
+      b.set(listDoc(c.spaceId, list.id), {
+        name: list.name, color: list.color, total: items.length, doneCount: items.filter((i) => i.done).length,
+        createdBy: list.createdBy, createdAt: Timestamp.fromMillis(list.createdAt), order: list.order, ...touch(c.user),
+      });
+      items.forEach((i) => b.set(doc(itemsCol(c.spaceId, list.id), i.id), itemData(i)));
+      commit(b);
+      restoreReminders(c, list, items);
+      log(c, list, 'list_restored');
+    },
+
+    reorderList(c, listId, order) {
+      const b = writeBatch(db);
+      b.update(listDoc(c.spaceId, listId), { order });
       commit(b);
     },
 
     onItems(spaceId, listId, cb) {
       return listen<QuerySnapshot>(query(itemsCol(spaceId, listId), orderBy('order', 'asc')), (s) => {
-        cb(s.docs.map((d) => {
-          const x = d.data({ serverTimestamps: 'estimate' });
-          return {
-            id: d.id, text: x.text, done: !!x.done, doneBy: x.doneBy ?? null, doneAt: x.doneAt ? toMs(x.doneAt) : null,
-            createdBy: x.createdBy, createdAt: toMs(x.createdAt), order: x.order ?? 0,
-          } satisfies Item;
-        }));
+        cb(s.docs.map((d) => toItem(d.id, d.data({ serverTimestamps: 'estimate' }))));
       });
     },
 
-    async addItem(spaceId, listId, user, text) {
+    addItem(c, list, text) {
       const b = writeBatch(db);
-      b.set(doc(itemsCol(spaceId, listId)), {
-        text: text.trim(), done: false, doneBy: null, doneAt: null, createdBy: user.username, createdAt: serverTimestamp(), order: Date.now(),
+      b.set(doc(itemsCol(c.spaceId, list.id)), {
+        text: text.trim(), done: false, doneBy: null, doneAt: null, createdBy: c.user.username, createdAt: serverTimestamp(), order: Date.now(), remindAt: null,
       });
-      b.update(listDoc(spaceId, listId), { total: increment(1), ...touch(user) });
+      b.update(listDoc(c.spaceId, list.id), { total: increment(1), ...touch(c.user) });
       commit(b);
+      log(c, list, 'item_added', text.trim());
     },
 
-    async editItem(spaceId, listId, user, itemId, text) {
+    editItem(c, list, item, text) {
       const b = writeBatch(db);
-      b.update(doc(itemsCol(spaceId, listId), itemId), { text: text.trim() });
-      b.update(listDoc(spaceId, listId), touch(user));
+      b.update(doc(itemsCol(c.spaceId, list.id), item.id), { text: text.trim() });
+      b.update(listDoc(c.spaceId, list.id), touch(c.user));
       commit(b);
+      if (item.remindAt) sideCommit((sb) => sb.update(reminderDoc(c.spaceId, item.id), { text: text.trim() }));
+      log(c, list, 'item_edited', text.trim());
     },
 
-    async setItemDone(spaceId, listId, user, item, done) {
+    setItemDone(c, list, item, done) {
       if (item.done === done) return;
       const b = writeBatch(db);
-      b.update(doc(itemsCol(spaceId, listId), item.id), done
-        ? { done: true, doneBy: user.username, doneAt: serverTimestamp() }
+      b.update(doc(itemsCol(c.spaceId, list.id), item.id), done
+        ? { done: true, doneBy: c.user.username, doneAt: serverTimestamp(), remindAt: null }
         : { done: false, doneBy: null, doneAt: null });
-      b.update(listDoc(spaceId, listId), { doneCount: increment(done ? 1 : -1), ...touch(user) });
+      b.update(listDoc(c.spaceId, list.id), { doneCount: increment(done ? 1 : -1), ...touch(c.user) });
+      commit(b);
+      if (done && item.remindAt) sideCommit((sb) => sb.delete(reminderDoc(c.spaceId, item.id)));
+      log(c, list, done ? 'item_done' : 'item_undone', item.text);
+    },
+
+    deleteItems(c, list, items) {
+      if (!items.length) return;
+      const b = writeBatch(db);
+      items.forEach((i) => b.delete(doc(itemsCol(c.spaceId, list.id), i.id)));
+      b.update(listDoc(c.spaceId, list.id), {
+        total: increment(-items.length), doneCount: increment(-items.filter((i) => i.done).length), ...touch(c.user),
+      });
+      commit(b);
+      sideCommit((sb) => items.forEach((i) => { if (i.remindAt) sb.delete(reminderDoc(c.spaceId, i.id)); }));
+      log(c, list, 'items_deleted', items.length === 1 ? items[0].text : String(items.length));
+    },
+
+    restoreItems(c, list, items) {
+      if (!items.length) return;
+      const b = writeBatch(db);
+      items.forEach((i) => b.set(doc(itemsCol(c.spaceId, list.id), i.id), itemData(i)));
+      b.update(listDoc(c.spaceId, list.id), {
+        total: increment(items.length), doneCount: increment(items.filter((i) => i.done).length), ...touch(c.user),
+      });
+      commit(b);
+      restoreReminders(c, list, items);
+      log(c, list, 'items_restored', items.length === 1 ? items[0].text : String(items.length));
+    },
+
+    uncheckAll(c, list, items) {
+      const done = items.filter((i) => i.done);
+      if (!done.length) return;
+      const b = writeBatch(db);
+      done.forEach((i) => b.update(doc(itemsCol(c.spaceId, list.id), i.id), { done: false, doneBy: null, doneAt: null }));
+      b.update(listDoc(c.spaceId, list.id), { doneCount: increment(-done.length), ...touch(c.user) });
+      commit(b);
+      log(c, list, 'unchecked_all', String(done.length));
+    },
+
+    reorderItem(c, listId, itemId, order) {
+      const b = writeBatch(db);
+      b.update(doc(itemsCol(c.spaceId, listId), itemId), { order });
       commit(b);
     },
 
-    async deleteItem(spaceId, listId, user, item) {
+    setReminder(c, list, item, at) {
       const b = writeBatch(db);
-      b.delete(doc(itemsCol(spaceId, listId), item.id));
-      b.update(listDoc(spaceId, listId), { total: increment(-1), doneCount: increment(item.done ? -1 : 0), ...touch(user) });
+      b.update(doc(itemsCol(c.spaceId, list.id), item.id), { remindAt: ts(at) });
       commit(b);
+      sideCommit((sb) => {
+        if (at == null) sb.delete(reminderDoc(c.spaceId, item.id));
+        else sb.set(reminderDoc(c.spaceId, item.id), { listId: list.id, listName: list.name, text: item.text, at: Timestamp.fromMillis(at), by: c.user.username });
+      });
+      if (at != null) log(c, list, 'reminder_set', item.text);
     },
 
     repairCounts(spaceId, listId, total, doneCount) {
@@ -352,13 +464,22 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
       commit(b);
     },
 
-    async clearCompleted(spaceId, listId, user, items) {
-      const done = items.filter((i) => i.done);
-      if (!done.length) return;
-      const b = writeBatch(db);
-      done.forEach((i) => b.delete(doc(itemsCol(spaceId, listId), i.id)));
-      b.update(listDoc(spaceId, listId), { total: increment(-done.length), doneCount: increment(-done.length), ...touch(user) });
-      commit(b);
+    onActivity(spaceId, cb) {
+      return listen<QuerySnapshot>(query(collection(db, 'spaces', spaceId, 'activity'), orderBy('at', 'desc'), limit(80)), (s) => {
+        cb(s.docs.map((d) => {
+          const x = d.data({ serverTimestamps: 'estimate' });
+          return { id: d.id, type: x.type, by: x.by, at: toMs(x.at), listId: x.listId, listName: x.listName, text: x.text ?? '' } satisfies Activity;
+        }));
+      });
+    },
+
+    onReminders(spaceId, cb) {
+      return listen<QuerySnapshot>(collection(db, 'spaces', spaceId, 'reminders'), (s) => {
+        cb(s.docs.map((d) => {
+          const x = d.data();
+          return { itemId: d.id, listId: x.listId, listName: x.listName, text: x.text, at: toMs(x.at), by: x.by } satisfies Reminder;
+        }));
+      });
     },
   };
 }

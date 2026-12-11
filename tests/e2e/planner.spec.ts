@@ -194,7 +194,8 @@ test('two people share, edit and complete the same lists', async ({ browser }) =
   await expect(fourth.getByTestId('toast')).toContainText('taken');
   await expect(fourth.getByTestId('auth-submit')).toBeVisible();
 
-  await pete.getByTestId('nav-clock').click();
+  await pete.getByTestId('nav-gear').click();
   await expect(pete.getByTestId('version')).toBeVisible();
-  await shot(pete, '11-updates');
+  await expect(pete.getByTestId('check-update')).toBeVisible();
+  await shot(pete, '11-settings');
 });

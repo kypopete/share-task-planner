@@ -122,6 +122,7 @@ jobs:
     permissions: { contents: write }
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
       - name: Firebase configured?
         id: cfg
         run: |
@@ -161,7 +162,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: v1.0.${{ github.run_number }}
         run: |
-          git log -1 --pretty=%B > notes.txt
+          # Notes: RELEASE_NOTES.md when it changed since the last release, else the change list
+          prev=$(git tag --list 'v*' --sort=-v:refname | head -1)
+          if [ -z "$prev" ] || ! git diff --quiet "$prev" HEAD -- RELEASE_NOTES.md; then
+            cp RELEASE_NOTES.md notes.txt
+          else
+            git log --no-merges --pretty='- %s' "$prev..HEAD" | grep -v -E '^- (CI|Android test|Diagnostics|Merge)' > notes.txt || true
+          fi
+          [ -s notes.txt ] || echo "- Small fixes and improvements" > notes.txt
           # version.json lets the app check for updates without the rate-limited GitHub API
           jq -n --arg v "${TAG#v}" --argjson c "${{ github.run_number }}" --rawfile n notes.txt \
             --arg a "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/planner-${TAG#v}.apk" \

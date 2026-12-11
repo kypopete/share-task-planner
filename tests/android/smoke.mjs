@@ -36,6 +36,14 @@ async function launchApp() {
   const page = await wv.page();
   page.setDefaultTimeout(30_000);
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log(`[app ${m.type()}] ${m.text()}`); });
+  // On a cold emulator the WebView can report a zero/odd viewport for a moment; wait until it is stable.
+  let last = '';
+  await retry(async () => {
+    const v = await page.evaluate(() => `${window.innerWidth}x${window.innerHeight}`);
+    const [w, h] = v.split('x').map(Number);
+    if (w < 300 || h < 500 || v !== last) { last = v; throw new Error(`viewport ${v}`); }
+  }, 30, 1000);
+  console.log('viewport', last);
   return page;
 }
 

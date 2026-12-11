@@ -38,6 +38,9 @@ export async function syncReminders(reminders: Reminder[]) {
         title: r.text,
         body: `${r.listName} · reminder from ${r.by}`,
         schedule: { at: new Date(r.at), allowWhileIdle: true },
+        // Inexact alarm: the default (exact) makes Android open "Alarms & reminders" settings
+        // and wait for the user on every sync. A to-do nudge can be a few minutes late.
+        isExactNotification: false,
         extra: { listId: r.listId },
       })),
     });

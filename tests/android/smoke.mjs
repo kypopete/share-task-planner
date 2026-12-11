@@ -136,8 +136,7 @@ step('Swipe left to delete on Android, then Undo; Sam sees both');
 step('Set a shared reminder on Android and check Android scheduled the alarm');
 await phone.getByTestId('add-input').fill('Call the vet');
 await phone.getByTestId('add-btn').click();
-await phone.locator('[data-testid="item"][data-text="Call the vet"] [data-testid="item-text"]').click();
-await phone.getByTestId('reminder-btn').dispatchEvent('pointerdown');
+await phone.locator('[data-testid="item"][data-text="Call the vet"] [data-testid="item-bell"]').click();
 await phone.getByTestId('reminder-option').first().click();
 await phone.locator('[data-testid="item"][data-text="Call the vet"] [data-testid="reminder-chip"]').waitFor(T);
 await sam.locator('[data-testid="item"][data-text="Call the vet"] [data-testid="reminder-chip"]').waitFor(T);
@@ -156,25 +155,45 @@ await phone.locator('[data-testid="list-card"][data-name="Groceries"]').getByRol
 await sleep(500);
 adbShot('07-android-home');
 
+step('Drag a list onto the bin on Android; Sam sees it go; Undo brings it back');
+{
+  const cardSel = '[data-testid="list-card"][data-name="Groceries"]';
+  const b = await phone.locator(cardSel).boundingBox();
+  const x = b.x + 40, y = b.y + b.height / 2;
+  await phone.mouse.move(x, y);
+  await phone.mouse.down();
+  await sleep(600);
+  const f = await phone.getByTestId('fab').boundingBox();
+  const fx = f.x + f.width / 2, fy = f.y + f.height / 2;
+  for (let i = 1; i <= 14; i++) await phone.mouse.move(x + ((fx - x) * i) / 14, y + ((fy - y) * i) / 14);
+  await sleep(300);
+  adbShot('08-drag-to-bin');
+  await phone.mouse.up();
+  await sam.locator(cardSel).waitFor({ state: 'detached', ...T });
+  await phone.getByTestId('undo').click();
+  await sam.locator(cardSel).waitFor(T);
+  await phone.locator(cardSel).waitFor(T);
+}
+
 step('Activity tab on Android shows Sam\'s changes');
 await phone.getByTestId('nav-clock').click();
 await phone.getByTestId('activity').getByText(`${SAM}`).first().waitFor(T);
 await sleep(400);
-adbShot('08-android-activity');
+adbShot('09-android-activity');
 await phone.getByTestId('nav-home').click();
 
 step('App survives a restart and stays signed in');
 const phone2 = await launchApp();
 await sleep(5000);
 console.log('after restart, screen says:', JSON.stringify((await phone2.evaluate(() => document.body.innerText)).slice(0, 300)));
-adbShot('09-after-restart');
+adbShot('10-after-restart');
 await phone2.locator('[data-testid="list-card"][data-name="Groceries"]').waitFor(T);
 
 if (EXPECT_UPDATE) {
   step('Update banner appears (a newer release exists on GitHub) and Install hands off to Android');
   await phone2.getByTestId('update-banner').waitFor({ timeout: 60_000 });
   await sleep(500);
-  adbShot('10-update-banner');
+  adbShot('11-update-banner');
   await phone2.getByTestId('update-banner').getByRole('button', { name: 'Install' }).click();
   // Fresh emulator: Android first asks to allow "Install unknown apps" for Planner.
   const resumed = await retry(() => {
@@ -184,7 +203,7 @@ if (EXPECT_UPDATE) {
   }, 20);
   console.log('installer hand-off:', resumed);
   await sleep(1500);
-  adbShot('11-install-permission-prompt');
+  adbShot('12-install-permission-prompt');
 }
 
 await device.close().catch(() => {});

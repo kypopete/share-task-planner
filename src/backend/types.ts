@@ -31,7 +31,13 @@ export interface TaskList {
   updatedBy: string;
   /** Sort key; lists made before reordering existed fall back to createdAt. */
   order: number;
+  /** Emoji shown on the list card ('' = none). */
+  icon: string;
+  /** Shared reminder for the whole list (ms). */
+  remindAt: number | null;
 }
+
+export interface ListLook { name: string; color: number; icon: string }
 
 export interface Item {
   id: string;
@@ -47,7 +53,7 @@ export interface Item {
 }
 
 export type ActivityType =
-  | 'list_created' | 'list_renamed' | 'list_deleted' | 'list_restored'
+  | 'list_created' | 'list_renamed' | 'list_edited' | 'list_deleted' | 'list_restored'
   | 'item_added' | 'item_edited' | 'item_done' | 'item_undone'
   | 'items_deleted' | 'items_restored' | 'unchecked_all' | 'reminder_set';
 
@@ -63,6 +69,7 @@ export interface Activity {
 }
 
 export interface Reminder {
+  /** Item id, or `list:<listId>` for a reminder about a whole list. */
   itemId: string;
   listId: string;
   listName: string;
@@ -104,8 +111,10 @@ export interface Backend {
   renameSpace(spaceId: string, name: string): Promise<void>;
 
   onLists(spaceId: string, cb: (lists: TaskList[]) => void): Unsub;
-  createList(c: Ctx, name: string, color: number): string;
-  renameList(c: Ctx, list: ListRef, name: string): void;
+  createList(c: Ctx, look: ListLook): string;
+  /** Change a list's name, colour and/or icon. */
+  updateList(c: Ctx, list: TaskList, look: ListLook): void;
+  setListReminder(c: Ctx, list: TaskList, at: number | null): void;
   /** Deletes the list and its items; returns the items so the deletion can be undone. */
   deleteList(c: Ctx, list: TaskList): Promise<Item[]>;
   restoreList(c: Ctx, list: TaskList, items: Item[]): void;

@@ -2,8 +2,8 @@
 import { backend, type Ctx, type Space, type SyncState, type TaskList } from '../backend';
 import { Dots } from '../dots';
 import { GestureList } from '../gestures';
-import { Ring } from '../ui';
-import { gradientOf, timeAgo } from '../util';
+import { Icon, Ring } from '../ui';
+import { gradientOf, timeAgo, whenLabel } from '../util';
 
 export function SyncPill({ sync }: { sync: SyncState }) {
   const [cls, label] = !sync.online
@@ -12,8 +12,9 @@ export function SyncPill({ sync }: { sync: SyncState }) {
   return <span class={`pill live ${cls}`} data-testid="live" title="Live means everything you’ve changed has reached the other phone"><i />{label}</span>;
 }
 
-export function Home({ ctx, lists, space, sync, onOpen, onNew }: {
+export function Home({ ctx, lists, space, sync, onOpen, onNew, onBin }: {
   ctx: Ctx; lists: TaskList[] | null; space: Space | null; sync: SyncState; onOpen: (id: string) => void; onNew: () => void;
+  onBin: (list: TaskList) => void;
 }) {
   const open = lists?.reduce((n, l) => n + (l.total - l.doneCount), 0) ?? 0;
   const total = lists?.reduce((n, l) => n + l.total, 0) ?? 0;
@@ -43,9 +44,9 @@ export function Home({ ctx, lists, space, sync, onOpen, onNew }: {
       ) : (
         <>
           <GestureList items={lists} class="lists" testId="lists"
-            onMove={(l, order) => backend.reorderList(ctx, l.id, order)}
+            onMove={(l, order) => backend.reorderList(ctx, l.id, order)} onBin={onBin}
             render={(l) => <ListCard list={l} onOpen={() => onOpen(l.id)} />} />
-          {lists.length > 1 && <p class="muted small center-text hint-line">Press and hold a list to move it</p>}
+          <p class="muted small center-text hint-line">Hold a list to move it, or drag it onto the bin</p>
         </>
       )}
     </>
@@ -54,19 +55,20 @@ export function Home({ ctx, lists, space, sync, onOpen, onNew }: {
 
 function ListCard({ list, onOpen }: { list: TaskList; onOpen: () => void }) {
   const finished = list.total > 0 && list.doneCount >= list.total;
+  const due = list.remindAt && list.remindAt > Date.now() - 3600e3 ? list.remindAt : null;
   return (
     <button class={`card list-card grad-${gradientOf(list.color)} ${finished ? 'finished' : ''}`} onClick={onOpen}
       data-testid="list-card" data-name={list.name}>
+      <span class="icon-tile" aria-hidden="true" data-testid="list-icon">{list.icon || '📝'}</span>
       <div class="lc-text">
         <h2>{list.name}</h2>
-        <div class="lc-count">
-          {finished
-            ? <span class="pill done-pill">All done</span>
-            : <><Dots text={`${list.doneCount}/${list.total}`} size={4.5} label={`${list.doneCount} of ${list.total} done`} /><span>done</span></>}
-        </div>
-        <p class="lc-meta">{list.updatedBy ? `${list.updatedBy} · ${timeAgo(list.updatedAt)}` : timeAgo(list.updatedAt)}</p>
+        <p class="lc-meta">
+          {finished ? <b>All done</b> : list.total === 0 ? 'Empty' : <span role="img" aria-label={`${list.doneCount} of ${list.total} done`}>{list.doneCount} of {list.total}</span>}
+          {list.updatedBy ? ` · ${list.updatedBy} · ${timeAgo(list.updatedAt)}` : ''}
+        </p>
+        {due && <p class="lc-meta remind-line" data-testid="list-reminder"><Icon name="bell" />{whenLabel(due)}</p>}
       </div>
-      <Ring value={list.total ? list.doneCount / list.total : 0} size={52} />
+      <Ring value={list.total ? list.doneCount / list.total : 0} size={40} />
     </button>
   );
 }

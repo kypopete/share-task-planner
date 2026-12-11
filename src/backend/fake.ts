@@ -116,23 +116,35 @@ export function createFakeBackend(): Backend {
       return sub(() => {
         const db = load();
         if (!isMember(db, spaceId)) return cb([]);
-        cb(Object.entries(db.lists[spaceId] ?? {}).map(([k, v]) => ({ id: k, ...v })).sort((a, b) => a.order - b.order));
+        cb(Object.entries(db.lists[spaceId] ?? {}).map(([k, v]) => ({ id: k, ...v, icon: v.icon ?? '', remindAt: v.remindAt ?? null })).sort((a, b) => a.order - b.order));
       });
     },
-    createList(c, name, color) {
+    createList(c, look) {
       const lid = 'l_' + id();
       const now = Date.now();
       mutate((db) => {
-        (db.lists[c.spaceId] ??= {})[lid] = { name: name.trim(), color, total: 0, doneCount: 0, createdBy: c.user.username, createdAt: now, updatedAt: now, updatedBy: c.user.username, order: now };
-        log(db, c, { id: lid, name: name.trim() }, 'list_created');
+        (db.lists[c.spaceId] ??= {})[lid] = { name: look.name.trim(), color: look.color, icon: look.icon, total: 0, doneCount: 0, createdBy: c.user.username, createdAt: now, updatedAt: now, updatedBy: c.user.username, order: now, remindAt: null };
+        log(db, c, { id: lid, name: look.name.trim() }, 'list_created');
       });
       return lid;
     },
-    renameList(c, list, name) {
+    updateList(c, list, look) {
+      const name = look.name.trim();
       mutate((db) => {
         const l = db.lists[c.spaceId]?.[list.id];
-        if (l) Object.assign(l, { name: name.trim(), updatedAt: Date.now(), updatedBy: c.user.username });
-        log(db, c, list, 'list_renamed', name.trim());
+        if (l) Object.assign(l, { name, color: look.color, icon: look.icon, updatedAt: Date.now(), updatedBy: c.user.username });
+        const r = db.reminders[c.spaceId]?.[`list:${list.id}`];
+        if (r) Object.assign(r, { text: name, listName: name });
+        log(db, c, { id: list.id, name }, name !== list.name ? 'list_renamed' : 'list_edited', name);
+      });
+    },
+    setListReminder(c, list, at) {
+      mutate((db) => {
+        const l = db.lists[c.spaceId]?.[list.id];
+        if (l) l.remindAt = at;
+        const rs = (db.reminders[c.spaceId] ??= {});
+        if (at == null) delete rs[`list:${list.id}`];
+        else { rs[`list:${list.id}`] = { listId: list.id, listName: list.name, text: list.name, at, by: c.user.username }; log(db, c, list, 'reminder_set', list.name); }
       });
     },
     async deleteList(c, list) {
@@ -141,6 +153,7 @@ export function createFakeBackend(): Backend {
         delete db.lists[c.spaceId]?.[list.id];
         delete db.items[list.id];
         for (const i of items) delete db.reminders[c.spaceId]?.[i.id];
+        delete db.reminders[c.spaceId]?.[`list:${list.id}`];
         log(db, c, list, 'list_deleted');
       });
       return items;
@@ -152,6 +165,7 @@ export function createFakeBackend(): Backend {
         db.items[lid] = Object.fromEntries(items.map(({ id: iid, ...v }) => [iid, v]));
         recount(db, c.spaceId, lid, c.user.username);
         restoreReminders(db, c, list, items);
+        if (list.remindAt && list.remindAt > Date.now()) (db.reminders[c.spaceId] ??= {})[`list:${lid}`] = { listId: lid, listName: list.name, text: list.name, at: list.remindAt, by: c.user.username };
         log(db, c, list, 'list_restored');
       });
     },

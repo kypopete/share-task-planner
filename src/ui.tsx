@@ -2,7 +2,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { Dots } from './dots';
-import { GRADIENTS } from './util';
+import { GRADIENTS, whenLabel } from './util';
+import type { ListLook } from './backend';
 
 export function Icon({ name }: { name: string }) {
   const p: Record<string, ComponentChildren> = {
@@ -80,23 +81,65 @@ export function NameSheet({ title, initial, cta, onSubmit, onClose }: { title: s
   );
 }
 
-export function NewListSheet({ onCreate, onClose }: { onCreate: (name: string, color: number) => void; onClose: () => void }) {
-  const [name, setName] = useState('');
-  const [color, setColor] = useState(0);
+export const LIST_ICONS = ['📝', '🛒', '🧳', '🏠', '🎄', '🎁', '🔧', '🧹', '📚', '💊', '🐶', '🍳', '🌱', '✈️', '💼', '🎉'];
+
+/** New list / Edit list: name, icon and colour (all synced to both phones). */
+export function ListSheet({ title, cta, initial, onSubmit, onClose }: {
+  title: string; cta: string; initial?: ListLook; onSubmit: (look: ListLook) => void; onClose: () => void;
+}) {
+  const [name, setName] = useState(initial?.name ?? '');
+  const [color, setColor] = useState(initial?.color ?? 0);
+  const [icon, setIcon] = useState(initial?.icon || LIST_ICONS[0]);
   const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => { ref.current?.focus(); }, []);
+  useEffect(() => { ref.current?.focus(); if (initial) ref.current?.select(); }, []);
   return (
-    <Sheet title="New list" onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) onCreate(name, color); }}>
-        <input ref={ref} class="sheet-input" data-testid="new-list-name" placeholder="e.g. Weekend jobs" value={name} maxLength={60}
-          onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+    <Sheet title={title} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) onSubmit({ name, color, icon }); }}>
+        <div class="name-row">
+          <span class={`icon-tile grad-${GRADIENTS[color % GRADIENTS.length]}`} aria-hidden="true">{icon}</span>
+          <input ref={ref} class="sheet-input" data-testid="new-list-name" placeholder="e.g. Weekend jobs" value={name} maxLength={60}
+            onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+        </div>
+        <div class="icons" role="radiogroup" aria-label="Icon">
+          {LIST_ICONS.map((ic) => (
+            <button type="button" key={ic} role="radio" aria-checked={icon === ic} aria-label={`Icon ${ic}`} data-testid="icon-option"
+              class={`icon-choice ${icon === ic ? 'on' : ''}`} onClick={() => setIcon(ic)}>{ic}</button>
+          ))}
+        </div>
         <div class="swatches" role="radiogroup" aria-label="Colour">
           {GRADIENTS.map((g, i) => (
             <button type="button" key={g} role="radio" aria-checked={color === i} aria-label={g} class={`swatch grad-${g} ${color === i ? 'on' : ''}`} onClick={() => setColor(i)} />
           ))}
         </div>
-        <button class="btn primary" type="submit" disabled={!name.trim()} data-testid="create-list">Create list</button>
+        <button class="btn primary" type="submit" disabled={!name.trim()} data-testid="create-list">{cta}</button>
       </form>
+    </Sheet>
+  );
+}
+
+/** Pick a time for a shared reminder (both phones are notified). */
+export function ReminderSheet({ title, current, onSet, onClose }: { title: string; current: number | null; onSet: (at: number | null) => void; onClose: () => void }) {
+  const now = new Date();
+  const at = (days: number, h: number) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(h, 0, 0, 0); return d.getTime(); };
+  const inAnHour = Math.ceil((Date.now() + 3600e3) / 300e3) * 300e3;
+  const options: [string, number][] = [['In 1 hour', inAnHour]];
+  if (now.getHours() < 17) options.push(['This evening', at(0, 18)]);
+  options.push(['Tomorrow morning', at(1, 9)]);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const local = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const [custom, setCustom] = useState(local(current ?? at(1, 9)));
+  return (
+    <Sheet title={title} onClose={onClose}>
+      <p class="muted small">{current ? `Currently ${whenLabel(current)}. ` : ''}Both phones get a notification.</p>
+      {options.map(([label, ms]) => (
+        <button key={label} class="sheet-item" onClick={() => onSet(ms)} data-testid="reminder-option"><Icon name="bell" />{label}<small class="muted">{whenLabel(ms)}</small></button>
+      ))}
+      <form class="custom-time" onSubmit={(e) => { e.preventDefault(); const ms = new Date(custom).getTime(); if (ms > Date.now()) onSet(ms); }}>
+        <input type="datetime-local" class="sheet-input" value={custom} min={local(Date.now())} data-testid="reminder-custom"
+          onInput={(e) => setCustom((e.target as HTMLInputElement).value)} />
+        <button class="btn secondary sm" type="submit" data-testid="reminder-custom-set">Set</button>
+      </form>
+      {current && <button class="sheet-item danger" onClick={() => onSet(null)} data-testid="reminder-remove"><Icon name="trash" />Remove reminder</button>}
     </Sheet>
   );
 }

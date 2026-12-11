@@ -148,6 +148,7 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
   const log = (c: Ctx, list: ListRef, type: ActivityType, text = '') => sideCommit((b) =>
     b.set(doc(collection(db, 'spaces', c.spaceId, 'activity')),
       { type, by: c.user.username, at: serverTimestamp(), listId: list.id, listName: list.name, text: text.slice(0, 200) }));
+  const listReminderId = (listId: string) => `list:${listId}`;
   const reminderDoc = (spaceId: string, itemId: string) => doc(db, 'spaces', spaceId, 'reminders', itemId);
   const ts = (ms: number | null) => (ms == null ? null : Timestamp.fromMillis(ms));
   const itemData = (i: Item) => ({
@@ -317,26 +318,43 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
             id: d.id, name: x.name, color: x.color ?? 0, total: x.total ?? 0, doneCount: x.doneCount ?? 0,
             createdBy: x.createdBy, createdAt, updatedAt: toMs(x.updatedAt), updatedBy: x.updatedBy ?? '',
             order: typeof x.order === 'number' ? x.order : createdAt,
+            icon: typeof x.icon === 'string' ? x.icon : '', remindAt: x.remindAt ? toMs(x.remindAt) : null,
           } satisfies TaskList;
         });
         cb(lists.sort((a, b) => a.order - b.order));
       });
     },
 
-    createList(c, name, color) {
+    createList(c, look) {
       const ref = doc(listsCol(c.spaceId));
       const b = writeBatch(db);
-      b.set(ref, { name: name.trim(), color, total: 0, doneCount: 0, createdBy: c.user.username, createdAt: serverTimestamp(), order: Date.now(), ...touch(c.user) });
+      b.set(ref, {
+        name: look.name.trim(), color: look.color, icon: look.icon, total: 0, doneCount: 0, createdBy: c.user.username,
+        createdAt: serverTimestamp(), order: Date.now(), remindAt: null, ...touch(c.user),
+      });
       commit(b);
-      log(c, { id: ref.id, name: name.trim() }, 'list_created');
+      log(c, { id: ref.id, name: look.name.trim() }, 'list_created');
       return ref.id;
     },
 
-    renameList(c, list, name) {
+    updateList(c, list, look) {
+      const name = look.name.trim();
       const b = writeBatch(db);
-      b.update(listDoc(c.spaceId, list.id), { name: name.trim(), ...touch(c.user) });
+      b.update(listDoc(c.spaceId, list.id), { name, color: look.color, icon: look.icon, ...touch(c.user) });
       commit(b);
-      log(c, list, 'list_renamed', name.trim());
+      if (list.remindAt && name !== list.name) sideCommit((sb) => sb.update(reminderDoc(c.spaceId, listReminderId(list.id)), { text: name, listName: name }));
+      log(c, { id: list.id, name }, name !== list.name ? 'list_renamed' : 'list_edited', name);
+    },
+
+    setListReminder(c, list, at) {
+      const b = writeBatch(db);
+      b.update(listDoc(c.spaceId, list.id), { remindAt: ts(at) });
+      commit(b);
+      sideCommit((sb) => {
+        if (at == null) sb.delete(reminderDoc(c.spaceId, listReminderId(list.id)));
+        else sb.set(reminderDoc(c.spaceId, listReminderId(list.id)), { listId: list.id, listName: list.name, text: list.name, at: Timestamp.fromMillis(at), by: c.user.username });
+      });
+      if (at != null) log(c, list, 'reminder_set', list.name);
     },
 
     async deleteList(c, list) {
@@ -347,7 +365,10 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
       items.forEach((i) => b.delete(doc(itemsCol(c.spaceId, list.id), i.id)));
       b.delete(listDoc(c.spaceId, list.id));
       commit(b);
-      sideCommit((sb) => items.forEach((i) => { if (i.remindAt) sb.delete(reminderDoc(c.spaceId, i.id)); }));
+      sideCommit((sb) => {
+        items.forEach((i) => { if (i.remindAt) sb.delete(reminderDoc(c.spaceId, i.id)); });
+        if (list.remindAt) sb.delete(reminderDoc(c.spaceId, listReminderId(list.id)));
+      });
       log(c, list, 'list_deleted');
       return items;
     },
@@ -355,12 +376,14 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
     restoreList(c, list, items) {
       const b = writeBatch(db);
       b.set(listDoc(c.spaceId, list.id), {
-        name: list.name, color: list.color, total: items.length, doneCount: items.filter((i) => i.done).length,
-        createdBy: list.createdBy, createdAt: Timestamp.fromMillis(list.createdAt), order: list.order, ...touch(c.user),
+        name: list.name, color: list.color, icon: list.icon, total: items.length, doneCount: items.filter((i) => i.done).length,
+        createdBy: list.createdBy, createdAt: Timestamp.fromMillis(list.createdAt), order: list.order, remindAt: ts(list.remindAt), ...touch(c.user),
       });
       items.forEach((i) => b.set(doc(itemsCol(c.spaceId, list.id), i.id), itemData(i)));
       commit(b);
       restoreReminders(c, list, items);
+      if (list.remindAt && list.remindAt > Date.now()) sideCommit((sb) => sb.set(reminderDoc(c.spaceId, listReminderId(list.id)),
+        { listId: list.id, listName: list.name, text: list.name, at: Timestamp.fromMillis(list.remindAt!), by: c.user.username }));
       log(c, list, 'list_restored');
     },
 

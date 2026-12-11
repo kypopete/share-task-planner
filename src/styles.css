@@ -15,7 +15,8 @@
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; }
+html, body { margin: 0; height: 100%; overflow-x: hidden; }
+.app { overflow-x: clip; }
 body {
   background:
     radial-gradient(120% 60% at 0% 0%, #5a1d5e 0%, transparent 55%),
@@ -67,9 +68,15 @@ button:disabled { opacity: 0.45; cursor: default; }
 .label { font-size: 15px; opacity: 0.9; }
 .lc-meta { margin: 0; font-size: 15px; opacity: 0.92; }
 
-.list-card { flex-direction: row; align-items: center; justify-content: space-between; width: 100%; padding: 18px 20px; gap: 12px; }
-.lc-text { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.list-card h2 { font-size: 20px; }
+.list-card { flex-direction: row; align-items: center; width: 100%; padding: 12px 14px 12px 12px; gap: 14px; border-radius: 24px; }
+.lists .srow { border-radius: 24px !important; }
+.lc-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.list-card h2 { font-size: 18px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.list-card .lc-meta { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.icon-tile { width: 48px; height: 48px; flex: none; border-radius: 16px; display: grid; place-items: center; font-size: 26px; background: rgba(255,255,255,.22); }
+.remind-line { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
+.remind-line .icon { width: 14px; height: 14px; }
+button.remind-line { color: inherit; text-align: left; }
 .list-card.finished { filter: saturate(.75); }
 .done-pill { background: rgba(255,255,255,.92); color: #1a1030; padding: 4px 12px; font-weight: 600; }
 .lc-text h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -239,3 +246,23 @@ button:disabled { opacity: 0.45; cursor: default; }
 .act-text strong { font-weight: 600; }
 .act-text small { font-size: 13px; }
 .empty.static { cursor: default; }
+
+/* item row bell (set a reminder without editing) */
+.item .bell { width: 38px; height: 38px; flex: none; border-radius: 50%; display: grid; place-items: center; color: rgba(255,255,255,.35); }
+.item .bell .icon { width: 20px; height: 20px; }
+.item .bell.on { color: #ffcf8a; background: rgba(247,164,64,.14); }
+
+/* the + becomes a bin while something is being dragged */
+.fab { transition: transform .15s ease-out, background .15s; }
+.fab.bin { background: linear-gradient(135deg, #ff6b81 0%, #e0314f 100%); color: #fff; box-shadow: 0 0 0 8px rgba(18,10,29,.85), 0 10px 30px rgba(224,49,79,.45); }
+.fab.bin.over { transform: scale(1.22); }
+.srow.dragging { z-index: 30; }
+.srow.to-bin { opacity: .75; transition: transform .1s ease-out, opacity .1s; }
+
+/* edit list sheet */
+.name-row { display: flex; gap: 12px; align-items: center; }
+.name-row .sheet-input { flex: 1; min-width: 0; }
+.name-row .icon-tile { width: 56px; height: 56px; font-size: 30px; }
+.icons { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
+.icon-choice { aspect-ratio: 1; border-radius: 12px; font-size: 22px; background: var(--panel); }
+.icon-choice.on { background: rgba(255,255,255,.22); box-shadow: inset 0 0 0 2px #fff; }

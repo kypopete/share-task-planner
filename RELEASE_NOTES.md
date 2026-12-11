@@ -1,12 +1,10 @@
 New
-- Activity tab (clock icon): see what the other person added, ticked or changed; a dot appears when there's something new
-- Swipe right to tick, swipe left to delete, with a little buzz
-- Undo after deleting an item, clearing completed items or deleting a whole list
-- Press and hold to drag items and lists into your own order
-- "Untick everything" in the list menu, to reuse a list
-- Reminders: tap an item, then the bell, and both phones get a notification
+- Bell on every item: tap it to set a reminder (no need to edit the item or open the keyboard)
+- Reminders for whole lists: list menu → "Remind us about this list"; the time shows on the list card
+- List icons: pick an emoji for each list
+- Edit list: change the name, icon and colour any time (list menu → Edit list); synced to both phones
+- Drag to the bin: hold a list (or item) and the + turns into a red bin; drop it in to delete, with Undo
 
 Improved
-- Home screen fits more lists; finished lists say "All done"
-- Live / Syncing / Offline shows whether your changes have reached the other phone
-- Updates moved into Settings; update checks are more reliable
+- Slimmer list cards so more lists fit on screen
+- Empty lists say "Empty" instead of "0 of 0"

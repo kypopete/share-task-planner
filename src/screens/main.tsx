@@ -4,7 +4,8 @@ import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { backend, type Activity, type SessionUser, type Space, type SyncState, type TaskList } from '../backend';
 import { onReminderTapped, syncReminders } from '../reminders';
-import { Icon, NewListSheet } from '../ui';
+import { Icon, ListSheet } from '../ui';
+import { useBinState } from '../gestures';
 import type { UpdateInfo } from '../updater';
 import { ActivityFeed } from './activity';
 import { Home } from './home';
@@ -80,6 +81,10 @@ export function Main({ user, spaceId, onToast, update, onCheckUpdate }: {
   }, [lists, openList]);
 
   const go = (t: Tab) => { setOpenList(null); setTab(t); };
+  const bin = useBinState();
+  const binList = (l: TaskList) => {
+    backend.deleteList(ctx, l).then((gone) => offerUndo(`Deleted “${l.name}”`, () => backend.restoreList(ctx, l, gone)));
+  };
   const open = (listId: string) => { setTab('home'); setOpenList(listId); };
 
   return (
@@ -89,7 +94,7 @@ export function Main({ user, spaceId, onToast, update, onCheckUpdate }: {
           <ListDetail ctx={ctx} list={current} space={space} addInputRef={addInputRef}
             onBack={() => setOpenList(null)} onToast={onToast} offerUndo={offerUndo} />
         ) : tab === 'home' ? (
-          <Home ctx={ctx} lists={lists} space={space} sync={sync} onOpen={open} onNew={() => setSheet('new-list')} />
+          <Home ctx={ctx} lists={lists} space={space} sync={sync} onOpen={open} onNew={() => setSheet('new-list')} onBin={binList} />
         ) : tab === 'share' ? (
           <Share space={space} user={user} onToast={onToast} />
         ) : tab === 'activity' ? (
@@ -107,17 +112,18 @@ export function Main({ user, spaceId, onToast, update, onCheckUpdate }: {
       <nav class="nav" aria-label="Main">
         <NavBtn label="Lists" icon="home" on={tab === 'home' && !current} onClick={() => go('home')} />
         <NavBtn label="Share" icon="people" on={tab === 'share' && !current} onClick={() => go('share')} />
-        <button class="fab" aria-label={current ? 'Add item' : 'New list'} data-testid="fab"
+        <button class={`fab ${bin.active ? 'bin' : ''} ${bin.over ? 'over' : ''}`} data-bin data-testid="fab"
+          aria-label={bin.active ? 'Drop here to delete' : current ? 'Add item' : 'New list'}
           onClick={() => (current ? addInputRef.current?.focus() : setSheet('new-list'))}>
-          <Icon name="plus" />
+          <Icon name={bin.active ? 'trash' : 'plus'} />
         </button>
         <NavBtn label="Activity" icon="clock" on={tab === 'activity' && !current} badge={unseen} onClick={() => go('activity')} />
         <NavBtn label="Settings" icon="gear" on={tab === 'settings' && !current} badge={!!update} onClick={() => go('settings')} />
       </nav>
       {sheet === 'new-list' && (
-        <NewListSheet onClose={() => setSheet(null)} onCreate={(name, color) => {
+        <ListSheet title="New list" cta="Create list" onClose={() => setSheet(null)} onSubmit={(look) => {
           setSheet(null);
-          open(backend.createList(ctx, name, color));
+          open(backend.createList(ctx, look));
         }} />
       )}
     </>

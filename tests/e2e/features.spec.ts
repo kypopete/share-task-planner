@@ -49,6 +49,23 @@ async function longPressDrag(p: Page, row: Locator, target: Locator) {
   await p.mouse.up();
 }
 
+/** Press and hold, then drag onto the bin (the + button turns into it). */
+async function dragToBin(p: Page, row: Locator) {
+  const a = (await row.boundingBox())!;
+  const x = a.x + 40, y = a.y + a.height / 2;
+  await p.mouse.move(x, y);
+  await p.mouse.down();
+  await p.waitForTimeout(500);
+  await expect(p.getByTestId('fab')).toHaveClass(/bin/);
+  const f = (await p.getByTestId('fab').boundingBox())!;
+  const fx = f.x + f.width / 2, fy = f.y + f.height / 2;
+  for (let i = 1; i <= 14; i++) await p.mouse.move(x + ((fx - x) * i) / 14, y + ((fy - y) * i) / 14);
+  await expect(p.getByTestId('fab')).toHaveClass(/over/);
+  await shot(p, '24-drag-to-bin');
+  await p.mouse.up();
+  await expect(p.getByTestId('fab')).not.toHaveClass(/bin/);
+}
+
 test('swipe, reorder, undo, untick all, activity and reminders across two phones', async ({ browser }) => {
   const PETE = `pf_${run}`, SAM = `sf_${run}`;
   const pete = await phone(browser);
@@ -104,8 +121,7 @@ test('swipe, reorder, undo, untick all, activity and reminders across two phones
   await expect.poll(() => texts(sam, 'todo')).toEqual(['Snacks', 'Passports', 'Sun cream']);
 
   // ── Shared reminder: Pete sets one, Sam's phone shows it ──
-  await item(pete, 'Passports').getByTestId('item-text').click();
-  await pete.getByTestId('reminder-btn').dispatchEvent('pointerdown');
+  await item(pete, 'Passports').getByTestId('item-bell').click(); // no need to edit the item first
   await expect(pete.getByTestId('reminder-option').first()).toBeVisible();
   await shot(pete, '21-reminder-sheet');
   await pete.getByTestId('reminder-option').filter({ hasText: 'Tomorrow morning' }).click();
@@ -152,7 +168,43 @@ test('swipe, reorder, undo, untick all, activity and reminders across two phones
   await longPressDrag(pete, card(pete, 'Shopping'), card(pete, 'Packing'));
   await expect.poll(() => cardNames(pete)).toEqual(['Shopping', 'Packing']);
   await expect.poll(() => cardNames(sam)).toEqual(['Shopping', 'Packing']);
-  await shot(pete, '22-home-compact');
+
+  // ── Drag a list onto the bin → gone on both phones → Undo brings it back ──
+  await dragToBin(pete, card(pete, 'Shopping'));
+  await expect(card(pete, 'Shopping')).toHaveCount(0);
+  await expect(card(sam, 'Shopping')).toHaveCount(0);
+  await expect(pete.getByTestId('undo-bar')).toContainText('Deleted “Shopping”');
+  await pete.getByTestId('undo').click();
+  await expect(card(sam, 'Shopping')).toBeVisible();
+
+  // ── Edit list: new name, icon and colour, synced to Sam ──
+  await card(pete, 'Shopping').click();
+  await pete.getByTestId('list-menu').click();
+  await pete.getByTestId('menu-edit').click();
+  await pete.getByTestId('new-list-name').fill('Big shop');
+  await pete.getByTestId('icon-option').filter({ hasText: '🛒' }).click();
+  await pete.locator('.swatch').nth(2).click();
+  await shot(pete, '25-edit-list');
+  await pete.getByTestId('create-list').click();
+  await expect(pete.getByTestId('list-title')).toHaveText('Big shop');
+  await expect(card(sam, 'Big shop').getByTestId('list-icon')).toHaveText('🛒');
+  await expect(card(sam, 'Big shop')).toHaveClass(/grad-magenta/);
+
+  // ── List reminder, shown on both phones' cards ──
+  await pete.getByTestId('list-menu').click();
+  await pete.getByTestId('menu-reminder').click();
+  await pete.getByTestId('reminder-option').filter({ hasText: 'Tomorrow morning' }).click();
+  await expect(pete.getByTestId('list-reminder')).toContainText('Tomorrow 09:00');
+  await expect(card(sam, 'Big shop').getByTestId('list-reminder')).toContainText('Tomorrow 09:00');
+
+  // ── Drag an item onto the bin ──
+  await pete.getByTestId('add-input').fill('Bin bags');
+  await pete.getByTestId('add-input').press('Enter');
+  await dragToBin(pete, item(pete, 'Bin bags'));
+  await expect(item(pete, 'Bin bags')).toHaveCount(0);
+  await expect(pete.getByTestId('undo-bar')).toContainText('Deleted “Bin bags”');
+  await pete.getByTestId('back').click();
+  await shot(pete, '26-home-slim-cards');
 
   // ── Finished lists look finished ──
   await card(sam, 'Packing').click();

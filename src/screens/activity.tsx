@@ -11,6 +11,7 @@ function describe(a: Activity): ComponentChildren {
   switch (a.type) {
     case 'list_created': return <>created the list</>;
     case 'list_renamed': return <>renamed a list to {q(a.text)}</>;
+    case 'list_edited': return <>changed the list’s icon or colour</>;
     case 'list_deleted': return <>deleted the list</>;
     case 'list_restored': return <>brought back the list</>;
     case 'item_added': return <>added {q(a.text)}</>;

@@ -5,7 +5,7 @@ import { backend, type Ctx, type Item, type Space, type TaskList } from '../back
 import { Dots } from '../dots';
 import { GestureList } from '../gestures';
 import { ensureNotifyPermission } from '../reminders';
-import { Icon, NameSheet, Ring, Sheet } from '../ui';
+import { Icon, ListSheet, ReminderSheet, Ring, Sheet } from '../ui';
 import { buzz, gradientOf, timeAgo, whenLabel } from '../util';
 
 export type OfferUndo = (message: string, undo: () => void) => void;
@@ -16,9 +16,9 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
 }) {
   const [items, setItems] = useState<Item[] | null>(null);
   const [text, setText] = useState('');
-  const [menu, setMenu] = useState<null | 'menu' | 'rename' | 'delete'>(null);
+  const [menu, setMenu] = useState<null | 'menu' | 'edit' | 'delete'>(null);
   const [editing, setEditing] = useState<string | null>(null);
-  const [reminderFor, setReminderFor] = useState<Item | null>(null);
+  const [reminderFor, setReminderFor] = useState<Item | 'list' | null>(null);
   const [showDone, setShowDone] = useState(true);
   useEffect(() => backend.onItems(ctx.spaceId, list.id, setItems), [ctx.spaceId, list.id]);
 
@@ -52,6 +52,17 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
       onToggle={() => toggle(it)} onSave={(t) => backend.editItem(ctx, list, it, t)}
       onDelete={() => remove([it], `Deleted “${it.text}”`)} onReminder={() => setReminderFor(it)} />
   );
+  const binItem = (it: Item) => remove([it], `Deleted “${it.text}”`);
+  const setReminder = async (at: number | null) => {
+    const target = reminderFor;
+    setReminderFor(null);
+    if (!target) return;
+    if (at != null && !(await ensureNotifyPermission())) onToast('Notifications are off for Planner. Turn them on in Android settings to get reminders.');
+    if (target === 'list') backend.setListReminder(ctx, list, at);
+    else backend.setReminder(ctx, list, target, at);
+    if (at != null) onToast(`Reminder set for ${whenLabel(at)} — on both phones`);
+  };
+  const listDue = list.remindAt && list.remindAt > Date.now() - 3600e3 ? list.remindAt : null;
   const swipeLeft = { label: <><Icon name="trash" />Delete</>, run: (it: Item) => remove([it], `Deleted “${it.text}”`) };
 
   return (
@@ -66,6 +77,7 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
           <span class="label">Done</span>
           <div class="lc-count"><Dots text={`${doneN}/${total}`} size={7} label={`${doneN} of ${total} done`} /></div>
           <p class="lc-meta">{list.updatedBy ? `Last change by ${list.updatedBy} · ${timeAgo(list.updatedAt)}` : ''}</p>
+          {listDue && <button class="lc-meta remind-line" onClick={() => setReminderFor('list')} data-testid="list-reminder"><Icon name="bell" />{whenLabel(listDue)}</button>}
         </div>
         <Ring value={total ? doneN / total : 0} />
       </section>
@@ -78,11 +90,11 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
 
       <GestureList items={todo} class="items" testId="todo" render={row}
         rowProps={(it) => ({ 'data-testid': 'item', 'data-text': it.text })}
-        onMove={(it, order) => backend.reorderItem(ctx, list.id, it.id, order)}
+        onMove={(it, order) => backend.reorderItem(ctx, list.id, it.id, order)} onBin={binItem}
         swipeRight={{ label: <><Icon name="check" />Tick</>, run: toggle }} swipeLeft={swipeLeft} />
       {items && todo.length === 0 && <p class="muted small center-text">{done.length ? 'Everything’s ticked off 🎉' : 'Add the first item above.'}</p>}
       {items && items.length > 0 && items.length < 4 && (
-        <p class="muted small center-text hint-line">Swipe right to tick, left to delete · hold to move</p>
+        <p class="muted small center-text hint-line">Swipe right to tick, left to delete · hold to move or bin</p>
       )}
 
       {done.length > 0 && (
@@ -91,7 +103,7 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
             Completed ({done.length}) <Icon name={showDone ? 'up' : 'down'} />
           </button>
           {showDone && (
-            <GestureList items={done} class="items done" testId="done" render={row}
+            <GestureList items={done} class="items done" testId="done" render={row} onBin={binItem}
               rowProps={(it) => ({ 'data-testid': 'item', 'data-text': it.text })}
               swipeRight={{ label: <><Icon name="reset" />Untick</>, run: toggle }} swipeLeft={swipeLeft} />
           )}
@@ -100,7 +112,10 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
 
       {menu === 'menu' && (
         <Sheet onClose={() => setMenu(null)} title={list.name}>
-          <button class="sheet-item" onClick={() => setMenu('rename')} data-testid="menu-rename"><Icon name="pen" />Rename list</button>
+          <button class="sheet-item" onClick={() => setMenu('edit')} data-testid="menu-edit"><Icon name="pen" />Edit list <small class="muted">name, icon, colour</small></button>
+          <button class="sheet-item" onClick={() => { setMenu(null); setReminderFor('list'); }} data-testid="menu-reminder">
+            <Icon name="bell" />{list.remindAt ? 'Change reminder' : 'Remind us about this list'}{list.remindAt && <small class="muted">{whenLabel(list.remindAt)}</small>}
+          </button>
           <button class="sheet-item" disabled={!done.length} data-testid="menu-uncheck"
             onClick={() => { backend.uncheckAll(ctx, list, items ?? []); setMenu(null); }}>
             <Icon name="reset" />Untick everything <small class="muted">to reuse the list</small>
@@ -112,9 +127,9 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
           <button class="sheet-item danger" onClick={() => setMenu('delete')} data-testid="menu-delete"><Icon name="trash" />Delete list</button>
         </Sheet>
       )}
-      {menu === 'rename' && (
-        <NameSheet title="Rename list" initial={list.name} cta="Save" onClose={() => setMenu(null)}
-          onSubmit={(n) => { backend.renameList(ctx, list, n); setMenu(null); }} />
+      {menu === 'edit' && (
+        <ListSheet title="Edit list" cta="Save" initial={{ name: list.name, color: list.color, icon: list.icon }} onClose={() => setMenu(null)}
+          onSubmit={(look) => { backend.updateList(ctx, list, look); setMenu(null); }} />
       )}
       {menu === 'delete' && (
         <Sheet onClose={() => setMenu(null)} title={`Delete “${list.name}”?`}>
@@ -128,12 +143,8 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
         </Sheet>
       )}
       {reminderFor && (
-        <ReminderSheet item={reminderFor} onClose={() => setReminderFor(null)} onSet={async (at) => {
-          setReminderFor(null);
-          if (at != null && !(await ensureNotifyPermission())) onToast('Notifications are off for Planner. Turn them on in Android settings to get reminders.');
-          backend.setReminder(ctx, list, reminderFor, at);
-          if (at != null) onToast(`Reminder set for ${whenLabel(at)} — on both phones`);
-        }} />
+        <ReminderSheet title={reminderFor === 'list' ? `Remind us about “${list.name}”` : `Remind us about “${reminderFor.text}”`}
+          current={reminderFor === 'list' ? list.remindAt : reminderFor.remindAt} onSet={setReminder} onClose={() => setReminderFor(null)} />
       )}
     </>
   );
@@ -151,19 +162,25 @@ function ItemRow({ item, editing, onEdit, onEndEdit, onToggle, onSave, onDelete,
       </button>
       {editing ? (
         <EditItem initial={item.text} onDone={(t) => { if (t && t !== item.text) onSave(t); onEndEdit(); }}
-          onDelete={() => { onDelete(); onEndEdit(); }} onReminder={() => { onEndEdit(); onReminder(); }} />
+          onDelete={() => { onDelete(); onEndEdit(); }} />
       ) : (
-        <button class="item-text" onClick={onEdit} data-testid="item-text">
-          <span>{item.text}</span>
-          {item.done && item.doneBy && <small>✓ {item.doneBy}</small>}
-          {due && <small class={`remind ${due < Date.now() ? 'past' : ''}`} data-testid="reminder-chip"><Icon name="bell" />{whenLabel(due)}</small>}
-        </button>
+        <>
+          <button class="item-text" onClick={onEdit} data-testid="item-text">
+            <span>{item.text}</span>
+            {item.done && item.doneBy && <small>✓ {item.doneBy}</small>}
+            {due && <small class={`remind ${due < Date.now() ? 'past' : ''}`} data-testid="reminder-chip"><Icon name="bell" />{whenLabel(due)}</small>}
+          </button>
+          {!item.done && (
+            <button class={`bell ${due ? 'on' : ''}`} aria-label={due ? `Reminder ${whenLabel(due)}` : `Remind us about ${item.text}`}
+              onClick={onReminder} data-testid="item-bell"><Icon name="bell" /></button>
+          )}
+        </>
       )}
     </div>
   );
 }
 
-function EditItem({ initial, onDone, onDelete, onReminder }: { initial: string; onDone: (t: string) => void; onDelete: () => void; onReminder: () => void }) {
+function EditItem({ initial, onDone, onDelete }: { initial: string; onDone: (t: string) => void; onDelete: () => void }) {
   const [draft, setDraft] = useState(initial);
   const finished = useRef(false);
   const ref = useRef<HTMLInputElement>(null);
@@ -174,41 +191,13 @@ function EditItem({ initial, onDone, onDelete, onReminder }: { initial: string; 
     if (t === null) onDelete();
     else onDone(t.trim());
   };
-  // Buttons act on pointerdown (and keep focus) so the input's blur doesn't end editing first.
+  // The bin acts on pointerdown (keeping focus) so the input's blur doesn't end editing first.
   return (
     <form class="edit" onSubmit={(e) => { e.preventDefault(); finish(ref.current?.value ?? draft); }}>
       <input ref={ref} value={draft} data-testid="edit-input" onInput={(e) => setDraft((e.target as HTMLInputElement).value)}
         onBlur={() => finish(ref.current?.value ?? draft)} enterKeyHint="done" />
-      <button type="button" class="icon-btn sm" aria-label="Reminder" data-testid="reminder-btn" data-nogesture
-        onPointerDown={(e) => { e.preventDefault(); finish(ref.current?.value ?? draft); onReminder(); }}><Icon name="bell" /></button>
       <button type="button" class="icon-btn sm danger" aria-label="Delete item" data-testid="delete-item" data-nogesture
         onPointerDown={(e) => { e.preventDefault(); finish(null); }}><Icon name="trash" /></button>
     </form>
-  );
-}
-
-function ReminderSheet({ item, onSet, onClose }: { item: Item; onSet: (at: number | null) => void; onClose: () => void }) {
-  const now = new Date();
-  const at = (days: number, h: number) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(h, 0, 0, 0); return d.getTime(); };
-  const inAnHour = Math.ceil((Date.now() + 3600e3) / 300e3) * 300e3; // next 5 minutes after +1h
-  const options: [string, number][] = [['In 1 hour', inAnHour]];
-  if (now.getHours() < 17) options.push(['This evening', at(0, 18)]);
-  options.push(['Tomorrow morning', at(1, 9)]);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const local = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
-  const [custom, setCustom] = useState(local(item.remindAt ?? at(1, 9)));
-  return (
-    <Sheet title={`Remind us about “${item.text}”`} onClose={onClose}>
-      <p class="muted small">Both phones get a notification.</p>
-      {options.map(([label, ms]) => (
-        <button key={label} class="sheet-item" onClick={() => onSet(ms)} data-testid="reminder-option"><Icon name="bell" />{label}<small class="muted">{whenLabel(ms)}</small></button>
-      ))}
-      <form class="custom-time" onSubmit={(e) => { e.preventDefault(); const ms = new Date(custom).getTime(); if (ms > Date.now()) onSet(ms); }}>
-        <input type="datetime-local" class="sheet-input" value={custom} min={local(Date.now())} data-testid="reminder-custom"
-          onInput={(e) => setCustom((e.target as HTMLInputElement).value)} />
-        <button class="btn secondary sm" type="submit" data-testid="reminder-custom-set">Set</button>
-      </form>
-      {item.remindAt && <button class="sheet-item danger" onClick={() => onSet(null)} data-testid="reminder-remove"><Icon name="trash" />Remove reminder</button>}
-    </Sheet>
   );
 }

@@ -99,9 +99,9 @@ test('two people share, edit and complete the same lists', async ({ browser }) =
 
   // ── Pete renames the list; Sam sees the new name ──
   await pete.getByTestId('list-menu').click();
-  await pete.getByTestId('menu-rename').click();
-  await pete.getByTestId('name-input').fill('Shopping');
-  await pete.getByTestId('name-submit').click();
+  await pete.getByTestId('menu-edit').click();
+  await pete.getByTestId('new-list-name').fill('Shopping');
+  await pete.getByTestId('create-list').click();
   await expect(sam.getByTestId('list-title')).toHaveText('Shopping');
 
   // ── Untick, delete, clear completed ──

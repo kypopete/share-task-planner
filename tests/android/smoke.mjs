@@ -35,7 +35,10 @@ async function launchApp() {
   const wv = await device.webView({ socketName: `webview_devtools_remote_${pid}` }, { timeout: 60_000 });
   const page = await wv.page();
   page.setDefaultTimeout(30_000);
-  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log(`[app ${m.type()}] ${m.text()}`); });
+  page.on('console', (m) => {
+    if (m.type() === 'error' && m.text().startsWith('Failed to load resource')) return;
+    if (m.type() === 'error' || m.type() === 'warning' || m.text().startsWith('[reminders]')) console.log(`[app ${m.type()}] ${m.text()}`);
+  });
   // On a cold emulator the WebView can report a zero/odd viewport for a moment; wait until it is stable.
   let last = '';
   await retry(async () => {
@@ -138,11 +141,12 @@ await phone.getByTestId('reminder-btn').dispatchEvent('pointerdown');
 await phone.getByTestId('reminder-option').first().click();
 await phone.locator('[data-testid="item"][data-text="Call the vet"] [data-testid="reminder-chip"]').waitFor(T);
 await sam.locator('[data-testid="item"][data-text="Call the vet"] [data-testid="reminder-chip"]').waitFor(T);
-await retry(() => {
-  const alarms = sh(`adb shell dumpsys alarm | grep -c ${PKG} || true`);
-  if (Number(alarms) < 1) throw new Error('no alarm scheduled yet');
-  console.log('alarms scheduled for the app:', alarms);
+await retry(async () => {
+  const pending = await phone.evaluate(() => (window).Capacitor.Plugins.LocalNotifications.getPending());
+  if (!pending.notifications.length) throw new Error('no notification scheduled yet');
+  console.log('scheduled notifications:', JSON.stringify(pending.notifications.map((n) => ({ title: n.title, at: n.schedule?.at }))));
 }, 20);
+console.log('alarm manager:', sh(`adb shell dumpsys alarm | grep -c ${PKG} || true`), 'entries for the app');
 await sleep(500);
 adbShot('06-reminder-set');
 

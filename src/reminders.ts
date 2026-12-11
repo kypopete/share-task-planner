@@ -25,12 +25,14 @@ export async function ensureNotifyPermission(): Promise<boolean> {
 export async function syncReminders(reminders: Reminder[]) {
   if (!native) return;
   try {
-    if ((await LocalNotifications.checkPermissions()).display !== 'granted') return;
+    const perm = (await LocalNotifications.checkPermissions()).display;
+    if (perm !== 'granted') { console.info(`[reminders] not scheduling ${reminders.length}: notification permission is ${perm}`); return; }
     const pending = await LocalNotifications.getPending();
     if (pending.notifications.length) await LocalNotifications.cancel({ notifications: pending.notifications.map((n) => ({ id: n.id })) });
     const future = reminders.filter((r) => r.at > Date.now() + 5000);
+    console.info(`[reminders] ${future.length} upcoming of ${reminders.length}`);
     if (!future.length) return;
-    await LocalNotifications.schedule({
+    const result = await LocalNotifications.schedule({
       notifications: future.map((r) => ({
         id: idFor(r.itemId),
         title: r.text,
@@ -39,6 +41,7 @@ export async function syncReminders(reminders: Reminder[]) {
         extra: { listId: r.listId },
       })),
     });
+    console.info(`[reminders] scheduled ${result.notifications.length}`);
   } catch (e) {
     console.warn('reminder sync failed', e);
   }

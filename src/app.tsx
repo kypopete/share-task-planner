@@ -34,6 +34,7 @@ export function App() {
   const [user, setUser] = useState<SessionUser | null | undefined>(undefined);
   const [profile, setProfile] = useState<Profile | null | undefined>(undefined);
   const [toast, setToast] = useState('');
+  const { update, dismiss, checkNow } = useUpdates();
 
   useEffect(() => backend.onAuth(setUser), []);
   useEffect(() => {
@@ -58,14 +59,53 @@ export function App() {
   else if (!user) body = <AuthScreen onError={setToast} />;
   else if (!profile) body = <ChooseUsername uid={user.uid} onError={setToast} />;
   else if (!profile.spaceId) body = <SpaceSetup user={{ uid: user.uid, username: profile.username }} onError={setToast} />;
-  else body = <Main user={{ uid: user.uid, username: profile.username }} spaceId={profile.spaceId} onToast={setToast} />;
+  else body = <Main user={{ uid: user.uid, username: profile.username }} spaceId={profile.spaceId} onToast={setToast}
+    update={update} onCheckUpdate={async () => { if (!(await checkNow())) setToast(`You’re on the latest version (${APP_VERSION}).`); }} />;
 
   return (
     <div class="app">
+      {update && <UpdateBanner info={update} onDismiss={dismiss} onError={setToast} />}
       {body}
       {toast && <div class="toast" role="alert" data-testid="toast">{toast}</div>}
     </div>
   );
+}
+
+/**
+ * Looks for a newer GitHub release when the app starts, whenever it comes back to the foreground,
+ * and every 30 minutes while open. At most one request a minute (GitHub allows 60 an hour).
+ */
+function useUpdates() {
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const dismissed = useRef('');
+  const lastCheck = useRef(0);
+  const checkNow = async () => {
+    lastCheck.current = Date.now();
+    const u = await checkForUpdate();
+    setUpdate(u);
+    if (u) dismissed.current = '';
+    return u;
+  };
+  useEffect(() => {
+    const maybeCheck = () => {
+      if (Date.now() - lastCheck.current < 60_000) return;
+      lastCheck.current = Date.now();
+      checkForUpdate().then((u) => setUpdate(u && u.version !== dismissed.current ? u : null));
+    };
+    maybeCheck();
+    const onVisible = () => { if (document.visibilityState === 'visible') maybeCheck(); };
+    document.addEventListener('visibilitychange', onVisible);
+    const resume = Capacitor.isNativePlatform() ? CapApp.addListener('resume', maybeCheck) : null;
+    const t = setInterval(maybeCheck, 30 * 60 * 1000);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      resume?.then((h) => h.remove());
+      clearInterval(t);
+    };
+  }, []);
+  // "Later" hides this version until the app is restarted or the user checks by hand
+  const dismiss = () => { if (update) dismissed.current = update.version; setUpdate(null); };
+  return { update, dismiss, checkNow };
 }
 
 function Splash() {
@@ -209,24 +249,20 @@ function SpaceSetup({ user, onError }: { user: SessionUser; onError: (m: string)
 }
 
 // ───────────────────────── main shell ─────────────────────────
-function Main({ user, spaceId, onToast }: { user: SessionUser; spaceId: string; onToast: (m: string) => void }) {
+function Main({ user, spaceId, onToast, update, onCheckUpdate }: {
+  user: SessionUser; spaceId: string; onToast: (m: string) => void; update: UpdateInfo | null; onCheckUpdate: () => Promise<void>;
+}) {
   const [space, setSpace] = useState<Space | null>(null);
   const [lists, setLists] = useState<TaskList[] | null>(null);
   const [tab, setTab] = useState<Tab>('home');
   const [openList, setOpenList] = useState<string | null>(null);
   const [sheet, setSheet] = useState<null | 'new-list'>(null);
   const [online, setOnline] = useState(true);
-  const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const addInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => backend.onSpace(spaceId, setSpace), [spaceId]);
   useEffect(() => backend.onLists(spaceId, setLists), [spaceId]);
   useEffect(() => backend.onConnection(setOnline), []);
-  useEffect(() => {
-    checkForUpdate().then(setUpdate);
-    const t = setInterval(() => checkForUpdate().then(setUpdate), 30 * 60 * 1000);
-    return () => clearInterval(t);
-  }, []);
 
   // Android back button: close sheet → close list → leave tab → exit
   const stateRef = useRef({ sheet, openList, tab });
@@ -260,7 +296,6 @@ function Main({ user, spaceId, onToast }: { user: SessionUser; spaceId: string; 
 
   return (
     <>
-      {update && <UpdateBanner info={update} onDismiss={() => setUpdate(null)} onError={onToast} />}
       <main class="screen with-nav">
         {current ? (
           <ListDetail list={current} user={user} spaceId={spaceId} space={space} addInputRef={addInputRef}
@@ -270,11 +305,7 @@ function Main({ user, spaceId, onToast }: { user: SessionUser; spaceId: string; 
         ) : tab === 'share' ? (
           <Share space={space} user={user} onToast={onToast} />
         ) : tab === 'updates' ? (
-          <Updates update={update} onCheck={async () => {
-            const u = await checkForUpdate();
-            setUpdate(u);
-            if (!u) onToast(`You’re on the latest version (${APP_VERSION}).`);
-          }} />
+          <Updates update={update} onCheck={onCheckUpdate} />
         ) : (
           <Settings user={user} />
         )}

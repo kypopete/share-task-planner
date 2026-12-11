@@ -93,9 +93,7 @@ export function friendlyError(e: unknown): string {
   if (msg.includes('BAD_CODE')) return 'That invite code didn’t work.';
   if (code.includes('popup-closed') || code.includes('cancelled-popup')) return '';
   if (msg.startsWith('GOOGLE_CANCELLED')) return '';
-  if (msg.startsWith('GOOGLE_STATUS_10')) return `Google says the app isn’t registered (DEVELOPER_ERROR): the package name or SHA-1 doesn’t match an Android client in Google Cloud. ${msg.slice(17)}`;
-  if (msg.startsWith('GOOGLE_STATUS_7')) return 'No connection to Google. Check your internet and try again.';
-  if (msg.startsWith('GOOGLE_STATUS_')) return `Google sign-in failed: ${msg.slice(msg.indexOf(' ') + 1)}`;
+  if (msg.startsWith('GOOGLE_NOT_REGISTERED')) return 'Google doesn’t recognise this build of the app: check the package name and SHA-1 on the Android OAuth client in Google Cloud.';
   if (msg.startsWith('GOOGLE_NO_GOOGLE_ACCOUNT')) return `Google offered no account to use (${msg.slice(25)})`;
   if (msg.startsWith('GOOGLE_')) return `Google sign-in failed: ${msg.slice(msg.indexOf(' ') + 1)}`;
   if (code.includes('permission-denied')) return 'The server refused that. Are the latest Firestore rules published?';

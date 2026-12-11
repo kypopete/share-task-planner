@@ -44,6 +44,9 @@ Capacitor needs Node 24+.
 3. Databases → Firestore → Create database (production mode, `europe-west2`)
 4. Firestore → **Rules** → paste `firestore.rules` → Publish
 5. Project settings → Your apps → Web → copy the config into `src/firebase-config.ts`
+6. Google sign-in: enable the Google provider; add an Android app `uk.kypopete.planner` with the release key's
+   SHA-1 `C0:C6:AB:8B:3D:A2:F2:00:F8:C6:FF:BF:B4:63:02:FF:FB:B0:73:48`; put the Web client ID in
+   `googleWebClientId`. Check a fingerprint with `apksigner verify --print-certs planner.apk`, never by eye.
 
 ## Secrets
 

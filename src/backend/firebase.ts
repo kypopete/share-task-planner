@@ -52,7 +52,6 @@ const EMAIL_DOMAIN = 'users.share-task-planner.app';
 
 interface GoogleSignInPlugin {
   signIn(opts: { webClientId: string }): Promise<{ idToken: string }>;
-  signOut(opts: { webClientId: string }): Promise<void>;
 }
 const NativeGoogle = registerPlugin<GoogleSignInPlugin>('GoogleSignIn');
 const toMs = (v: unknown) => (v instanceof Timestamp ? v.toMillis() : typeof v === 'number' ? v : Date.now());
@@ -188,7 +187,6 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
     },
 
     async signOut() {
-      if (Capacitor.isNativePlatform()) await NativeGoogle.signOut({ webClientId: googleWebClientId }).catch(() => {});
       await fbSignOut(auth);
     },
 

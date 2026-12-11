@@ -55,6 +55,7 @@ jobs:
         with: { node-version: 24, cache: npm }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4  # caches Gradle downloads between runs
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - name: Free disk space for the emulator
@@ -127,7 +128,7 @@ jobs:
         id: cfg
         run: |
           prev=$(git tag --list 'v*' --sort=-v:refname | head -1)
-          if [ -n "$prev" ] && git diff --quiet "$prev" HEAD -- src android index.html package.json package-lock.json vite.config.ts capacitor.config.ts RELEASE_NOTES.md; then
+          if [ -n "$prev" ] && git diff --quiet "$prev" HEAD -- src android/app index.html package.json package-lock.json vite.config.ts capacitor.config.ts RELEASE_NOTES.md; then
             echo "::notice::No app changes since $prev (only tests/CI), so no new release."
             echo "ok=0" >> "$GITHUB_OUTPUT"
           elif grep -q REPLACE_ME src/firebase-config.ts; then
@@ -140,6 +141,8 @@ jobs:
       - uses: actions/setup-java@v4
         if: steps.cfg.outputs.ok == '1'
         with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.cfg.outputs.ok == '1'
       - name: Build signed release APK
         if: steps.cfg.outputs.ok == '1'
         env:

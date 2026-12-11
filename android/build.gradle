@@ -3,6 +3,9 @@
 buildscript {
     
     repositories {
+        // In CI, try Google's mirror of Maven Central first: Maven Central rate-limits (429)
+        // GitHub's shared runners at busy times.
+        if (System.getenv('CI')) maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
         google()
         mavenCentral()
     }
@@ -19,6 +22,9 @@ apply from: "variables.gradle"
 
 allprojects {
     repositories {
+        // In CI, try Google's mirror of Maven Central first: Maven Central rate-limits (429)
+        // GitHub's shared runners at busy times.
+        if (System.getenv('CI')) maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
         google()
         mavenCentral()
     }

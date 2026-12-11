@@ -7,7 +7,7 @@ adb shell pm grant uk.kypopete.planner android.permission.POST_NOTIFICATIONS || 
 # A freshly booted emulator sometimes has no network for a while: wait until it can reach the
 # host (Firebase emulators on 10.0.2.2) before starting, so a slow boot isn't reported as an app bug.
 for i in $(seq 1 60); do
-  adb shell "ping -c 1 -W 2 10.0.2.2" >/dev/null 2>&1 && adb shell "ping -c 1 -W 2 8.8.8.8" >/dev/null 2>&1 && break
+  adb shell "ping -c 1 -W 2 10.0.2.2" >/dev/null 2>&1 && break
   echo "waiting for emulator network ($i)"; sleep 3
 done
 sleep 5

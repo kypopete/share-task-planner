@@ -126,7 +126,11 @@ jobs:
       - name: Firebase configured?
         id: cfg
         run: |
-          if grep -q REPLACE_ME src/firebase-config.ts; then
+          prev=$(git tag --list 'v*' --sort=-v:refname | head -1)
+          if [ -n "$prev" ] && git diff --quiet "$prev" HEAD -- src android index.html package.json package-lock.json vite.config.ts capacitor.config.ts RELEASE_NOTES.md; then
+            echo "::notice::No app changes since $prev (only tests/CI), so no new release."
+            echo "ok=0" >> "$GITHUB_OUTPUT"
+          elif grep -q REPLACE_ME src/firebase-config.ts; then
             echo "::warning::src/firebase-config.ts still has placeholders, so no release was published."
             echo "ok=0" >> "$GITHUB_OUTPUT"
           else echo "ok=1" >> "$GITHUB_OUTPUT"; fi

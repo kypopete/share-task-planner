@@ -1,4 +1,4 @@
-import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import { Capacitor, CapacitorHttp, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 
 export const APP_VERSION: string = import.meta.env.VITE_APP_VERSION || '0.0.0-dev';
 export const VERSION_CODE: number = Number(import.meta.env.VITE_VERSION_CODE || 0);
@@ -17,20 +17,42 @@ interface AppUpdaterPlugin {
 }
 const AppUpdater = registerPlugin<AppUpdaterPlugin>('AppUpdater');
 
-/** Release tags look like v1.0.42 — the last number is the Android versionCode (the CI run number). */
+/**
+ * Each release publishes version.json next to the APK. Reading it is a plain file download
+ * (no API rate limit, which mobile networks and CI runners share per IP); on the phone it goes
+ * through native HTTP, which isn't subject to browser CORS. Falls back to the GitHub API.
+ */
+async function latestRelease(): Promise<UpdateInfo | null> {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const r = await CapacitorHttp.get({ url: `https://github.com/${REPO}/releases/latest/download/version.json`, responseType: 'json' });
+      const v = typeof r.data === 'string' ? JSON.parse(r.data) : r.data;
+      if (r.status === 200 && v?.code && v?.apk) return { version: v.version, code: Number(v.code), apkUrl: v.apk, notes: v.notes ?? '' };
+      console.info(`[updates] version.json: HTTP ${r.status}`);
+    } catch (e) {
+      console.info('[updates] version.json failed', e);
+    }
+  }
+  const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
+  if (!r.ok) {
+    console.warn(`[updates] GitHub API: HTTP ${r.status} ${r.headers.get('x-ratelimit-remaining') === '0' ? '(rate limited)' : ''}`);
+    return null;
+  }
+  const rel = await r.json();
+  // Release tags look like v1.0.42 — the last number is the Android versionCode (the CI run number).
+  const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(rel.tag_name ?? '');
+  const apk = (rel.assets ?? []).find((a: { name: string }) => a.name.endsWith('.apk'));
+  if (!m || !apk) return null;
+  return { version: rel.tag_name.replace(/^v/, ''), code: Number(m[3]), apkUrl: apk.browser_download_url, notes: rel.body ?? '' };
+}
+
 export async function checkForUpdate(): Promise<UpdateInfo | null> {
   if (!VERSION_CODE) return null; // dev builds never nag
   try {
-    const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
-    if (!r.ok) return null;
-    const rel = await r.json();
-    const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(rel.tag_name ?? '');
-    if (!m) return null;
-    const code = Number(m[3]);
-    const apk = (rel.assets ?? []).find((a: { name: string }) => a.name.endsWith('.apk'));
-    if (!apk || code <= VERSION_CODE) return null;
-    return { version: rel.tag_name.replace(/^v/, ''), code, apkUrl: apk.browser_download_url, notes: rel.body ?? '' };
-  } catch {
+    const latest = await latestRelease();
+    return latest && latest.code > VERSION_CODE ? latest : null;
+  } catch (e) {
+    console.warn('[updates] check failed', e);
     return null;
   }
 }

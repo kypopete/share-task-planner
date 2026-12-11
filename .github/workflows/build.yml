@@ -161,9 +161,14 @@ jobs:
           TAG: v1.0.${{ github.run_number }}
         run: |
           git log -1 --pretty=%B > notes.txt
+          # version.json lets the app check for updates without the rate-limited GitHub API
+          jq -n --arg v "${TAG#v}" --argjson c "${{ github.run_number }}" --rawfile n notes.txt \
+            --arg a "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/planner-${TAG#v}.apk" \
+            '{version: $v, code: $c, apk: $a, notes: $n}' > version.json
+          cat version.json
           # GitHub's API occasionally returns 5xx; retry, clearing any half-made release first
           for attempt in 1 2 3 4; do
-            gh release create "$TAG" planner-*.apk --title "Planner ${TAG#v}" --notes-file notes.txt --latest && exit 0
+            gh release create "$TAG" planner-*.apk version.json --title "Planner ${TAG#v}" --notes-file notes.txt --latest && exit 0
             echo "Release attempt $attempt failed; retrying"
             sleep $((attempt * 20))
             gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true

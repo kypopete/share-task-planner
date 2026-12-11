@@ -37,7 +37,7 @@ async function launchApp() {
   page.setDefaultTimeout(30_000);
   page.on('console', (m) => {
     if (m.type() === 'error' && m.text().startsWith('Failed to load resource')) return;
-    if (m.type() === 'error' || m.type() === 'warning' || m.text().startsWith('[reminders]')) console.log(`[app ${m.type()}] ${m.text()}`);
+    if (m.type() === 'error' || m.type() === 'warning' || m.text().startsWith('[reminders]') || m.text().startsWith('[updates]')) console.log(`[app ${m.type()}] ${m.text()}`);
   });
   // On a cold emulator the WebView can report a zero/odd viewport for a moment; wait until it is stable.
   let last = '';

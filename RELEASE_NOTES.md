@@ -1,10 +1,8 @@
 New
-- Bell on every item: tap it to set a reminder (no need to edit the item or open the keyboard)
-- Reminders for whole lists: list menu → "Remind us about this list"; the time shows on the list card
-- List icons: pick an emoji for each list
-- Edit list: change the name, icon and colour any time (list menu → Edit list); synced to both phones
-- Drag to the bin: hold a list (or item) and the + turns into a red bin; drop it in to delete, with Undo
+- Ticking things off feels great: the box pops, the tick draws in, the item gets struck through with a glow, confetti bursts out, a soft chime plays and your phone gives a little buzz
+- Finish the last item in a list and you get a confetti shower and a bigger chime
+- Sound can be switched off in Settings
 
 Improved
-- Slimmer list cards so more lists fit on screen
-- Empty lists say "Empty" instead of "0 of 0"
+- Bold, smooth-counting numbers replace the dot-matrix digits everywhere, with progress bars on the home screen and in each list
+- New app logo on the sign-in screen

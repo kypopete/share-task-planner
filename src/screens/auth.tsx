@@ -1,8 +1,7 @@
 // Sign in / create account, pick a username (new Google users), start or join a space.
 import { useState } from 'preact/hooks';
 import { backend, friendlyError, normaliseUsername, USERNAME_RE, type SessionUser } from '../backend';
-import { Dots } from '../dots';
-import { GoogleG } from '../ui';
+import { GoogleG, Logo } from '../ui';
 
 // ───────────────────────── auth ─────────────────────────
 export function AuthScreen({ onError }: { onError: (m: string) => void }) {
@@ -29,7 +28,7 @@ export function AuthScreen({ onError }: { onError: (m: string) => void }) {
   return (
     <form class="screen auth" onSubmit={submit}>
       <div class="auth-hero">
-        <Dots text="2/2" size={11} className="hero-dots" label="" />
+        <Logo size={76} />
         <h1 class="title">Planner</h1>
         <p class="muted">Shared lists for two.</p>
       </div>

@@ -1,9 +1,9 @@
 // Sharing (invite code, people) and Settings (account, app version, updates, sign out).
 import { useState } from 'preact/hooks';
 import { backend, type SessionUser, type Space } from '../backend';
-import { Dots } from '../dots';
 import { Icon, NameSheet } from '../ui';
 import { APP_VERSION, type UpdateInfo } from '../updater';
+import { setSoundOn, soundOn } from '../celebrate';
 
 const AVATAR = ['sunset', 'indigo', 'teal', 'magenta', 'sky'];
 /** Same colour for a person everywhere (people list, activity). */
@@ -48,15 +48,20 @@ export function Share({ space, user, onToast }: { space: Space | null; user: Ses
 
 export function Settings({ user, update, onCheckUpdate }: { user: SessionUser; update: UpdateInfo | null; onCheckUpdate: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
+  const [sound, setSound] = useState(soundOn());
   return (
     <>
       <header class="top"><h1 class="title">Settings</h1></header>
       <section class="card plain">
         <div class="row"><span>Signed in as</span><strong data-testid="me">{user.username}</strong></div>
+        <label class="row toggle-row"><span>Sound when ticking things off</span>
+          <input type="checkbox" class="switch" checked={sound} data-testid="sound-toggle"
+            onChange={(e) => { const on = (e.target as HTMLInputElement).checked; setSoundOn(on); setSound(on); }} />
+        </label>
       </section>
       <section class={`card ${update ? 'grad-lime dark-text' : 'grad-sky'}`}>
         <span class="label">App version</span>
-        <div class="lc-count"><Dots text={APP_VERSION.replace(/[^0-9.]/g, '') || '0'} size={6} label={`Version ${APP_VERSION}`} /></div>
+        <span class="num md">{APP_VERSION}</span>
         <p class="lc-meta" data-testid="version">
           {update ? `Version ${update.version} is ready — use the banner at the top to install it.` : 'Up to date. New versions show a banner at the top.'}
         </p>

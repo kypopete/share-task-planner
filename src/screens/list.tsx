@@ -2,10 +2,10 @@
 // reorder (press and hold), reminders, uncheck all, clear completed.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { backend, type Ctx, type Item, type Space, type TaskList } from '../backend';
-import { Dots } from '../dots';
 import { GestureList } from '../gestures';
 import { ensureNotifyPermission } from '../reminders';
-import { Icon, ListSheet, ReminderSheet, Ring, Sheet } from '../ui';
+import { Icon, ListSheet, Num, Progress, ReminderSheet, Ring, Sheet } from '../ui';
+import { rewardListDone, rewardTick } from '../celebrate';
 import { buzz, gradientOf, timeAgo, whenLabel } from '../util';
 
 export type OfferUndo = (message: string, undo: () => void) => void;
@@ -33,10 +33,33 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
     return () => clearTimeout(t);
   }, [drift, items, list.total, list.doneCount]);
 
-  const total = items?.length ?? list.total;
-  const doneN = items ? done.length : list.doneCount;
+  // Ticking plays the reward first and saves ~0.7s later, so the row gets its moment (checkbox pop,
+  // strike-through, glow) before it moves down to Completed. Pending ticks are saved on leaving.
+  const [completing, setCompleting] = useState<Set<string>>(new Set());
+  const pendingTicks = useRef(new Map<string, { item: Item; timer: ReturnType<typeof setTimeout> }>());
+  useEffect(() => () => {
+    for (const { item, timer } of pendingTicks.current.values()) { clearTimeout(timer); backend.setItemDone(ctx, list, item, true); }
+    pendingTicks.current.clear();
+  }, [list.id]);
 
-  const toggle = (it: Item) => { if (!it.done) buzz(); backend.setItemDone(ctx, list, it, !it.done); };
+  const total = items?.length ?? list.total;
+  const doneN = items ? done.length + todo.filter((i) => completing.has(i.id)).length : list.doneCount;
+
+  const toggle = (it: Item) => {
+    if (it.done) { buzz(); backend.setItemDone(ctx, list, it, false); return; }
+    if (completing.has(it.id)) return;
+    const box = document.querySelector(`[data-id="${it.id}"] .check`)?.getBoundingClientRect();
+    rewardTick(box ? box.left + box.width / 2 : window.innerWidth / 2, box ? box.top + box.height / 2 : window.innerHeight / 2);
+    const lastOne = todo.every((i) => i.id === it.id || completing.has(i.id));
+    if (lastOne) setTimeout(rewardListDone, 350);
+    setCompleting((c) => new Set(c).add(it.id));
+    const timer = setTimeout(() => {
+      pendingTicks.current.delete(it.id);
+      backend.setItemDone(ctx, list, it, true);
+      setCompleting((c) => { const n = new Set(c); n.delete(it.id); return n; });
+    }, 700);
+    pendingTicks.current.set(it.id, { item: it, timer });
+  };
   const remove = (gone: Item[], message: string) => {
     backend.deleteItems(ctx, list, gone);
     offerUndo(message, () => backend.restoreItems(ctx, list, gone));
@@ -48,7 +71,7 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
     setText('');
   };
   const row = (it: Item) => (
-    <ItemRow item={it} editing={editing === it.id} onEdit={() => setEditing(it.id)} onEndEdit={() => setEditing(null)}
+    <ItemRow item={it} completing={completing.has(it.id)} editing={editing === it.id} onEdit={() => setEditing(it.id)} onEndEdit={() => setEditing(null)}
       onToggle={() => toggle(it)} onSave={(t) => backend.editItem(ctx, list, it, t)}
       onDelete={() => remove([it], `Deleted “${it.text}”`)} onReminder={() => setReminderFor(it)} />
   );
@@ -75,7 +98,10 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
       <section class={`card summary grad-${gradientOf(list.color)}`}>
         <div>
           <span class="label">Done</span>
-          <div class="lc-count"><Dots text={`${doneN}/${total}`} size={7} label={`${doneN} of ${total} done`} /></div>
+          <div class="count-line" role="img" aria-label={`${doneN} of ${total} done`}>
+            <Num value={doneN} class="lg" /><span class="of">/ {total}</span>
+          </div>
+          <Progress value={total ? doneN / total : 0} light />
           <p class="lc-meta">{list.updatedBy ? `Last change by ${list.updatedBy} · ${timeAgo(list.updatedAt)}` : ''}</p>
           {listDue && <button class="lc-meta remind-line" onClick={() => setReminderFor('list')} data-testid="list-reminder"><Icon name="bell" />{whenLabel(listDue)}</button>}
         </div>
@@ -89,7 +115,7 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
       </form>
 
       <GestureList items={todo} class="items" testId="todo" render={row}
-        rowProps={(it) => ({ 'data-testid': 'item', 'data-text': it.text })}
+        rowProps={(it) => ({ 'data-testid': 'item', 'data-text': it.text, 'data-id': it.id })}
         onMove={(it, order) => backend.reorderItem(ctx, list.id, it.id, order)} onBin={binItem}
         swipeRight={{ label: <><Icon name="check" />Tick</>, run: toggle }} swipeLeft={swipeLeft} />
       {items && todo.length === 0 && <p class="muted small center-text">{done.length ? 'Everything’s ticked off 🎉' : 'Add the first item above.'}</p>}
@@ -104,7 +130,7 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
           </button>
           {showDone && (
             <GestureList items={done} class="items done" testId="done" render={row} onBin={binItem}
-              rowProps={(it) => ({ 'data-testid': 'item', 'data-text': it.text })}
+              rowProps={(it) => ({ 'data-testid': 'item', 'data-text': it.text, 'data-id': it.id })}
               swipeRight={{ label: <><Icon name="reset" />Untick</>, run: toggle }} swipeLeft={swipeLeft} />
           )}
         </>
@@ -150,15 +176,15 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
   );
 }
 
-function ItemRow({ item, editing, onEdit, onEndEdit, onToggle, onSave, onDelete, onReminder }: {
-  item: Item; editing: boolean; onEdit: () => void; onEndEdit: () => void; onToggle: () => void;
+function ItemRow({ item, completing, editing, onEdit, onEndEdit, onToggle, onSave, onDelete, onReminder }: {
+  item: Item; completing: boolean; editing: boolean; onEdit: () => void; onEndEdit: () => void; onToggle: () => void;
   onSave: (t: string) => void; onDelete: () => void; onReminder: () => void;
 }) {
   const due = item.remindAt && !item.done ? item.remindAt : null;
   return (
-    <div class={`item ${item.done ? 'is-done' : ''}`}>
-      <button class="check" role="checkbox" aria-checked={item.done} aria-label={item.done ? `Untick ${item.text}` : `Tick ${item.text}`} onClick={onToggle} data-testid="check">
-        {item.done && <Icon name="check" />}
+    <div class={`item ${item.done ? 'is-done' : ''} ${completing ? 'completing' : ''}`}>
+      <button class="check" role="checkbox" aria-checked={item.done || completing} aria-label={item.done ? `Untick ${item.text}` : `Tick ${item.text}`} onClick={onToggle} data-testid="check">
+        {(item.done || completing) && <svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7" /></svg>}
       </button>
       {editing ? (
         <EditItem initial={item.text} onDone={(t) => { if (t && t !== item.text) onSave(t); onEndEdit(); }}
@@ -170,7 +196,7 @@ function ItemRow({ item, editing, onEdit, onEndEdit, onToggle, onSave, onDelete,
             {item.done && item.doneBy && <small>✓ {item.doneBy}</small>}
             {due && <small class={`remind ${due < Date.now() ? 'past' : ''}`} data-testid="reminder-chip"><Icon name="bell" />{whenLabel(due)}</small>}
           </button>
-          {!item.done && (
+          {!item.done && !completing && (
             <button class={`bell ${due ? 'on' : ''}`} aria-label={due ? `Reminder ${whenLabel(due)}` : `Remind us about ${item.text}`}
               onClick={onReminder} data-testid="item-bell"><Icon name="bell" /></button>
           )}

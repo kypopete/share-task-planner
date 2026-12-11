@@ -1,8 +1,7 @@
 // Lists overview: a compact summary, then every list as a card. Long-press a card to reorder.
 import { backend, type Ctx, type Space, type SyncState, type TaskList } from '../backend';
-import { Dots } from '../dots';
 import { GestureList } from '../gestures';
-import { Icon, Ring } from '../ui';
+import { Icon, Num, Progress, Ring } from '../ui';
 import { gradientOf, timeAgo, whenLabel } from '../util';
 
 export function SyncPill({ sync }: { sync: SyncState }) {
@@ -27,14 +26,17 @@ export function Home({ ctx, lists, space, sync, onOpen, onNew, onBin }: {
         <SyncPill sync={sync} />
       </header>
       <section class="summary-row">
-        <Dots text={String(open)} size={10} label={`${open} to do`} />
-        <div class="summary-text">
-          <strong>to do</strong>
-          <span class="muted small" data-testid="summary">
-            {total === 0 ? 'Nothing yet' : `${pct}% done · ${lists?.length ?? 0} ${lists?.length === 1 ? 'list' : 'lists'}`}
-            {space ? ` · ${space.name}, ${people} ${people === 1 ? 'person' : 'people'}` : ''}
-          </span>
+        <div class="summary-line">
+          <Num value={open} class="xl" label={`${open} to do`} />
+          <div class="summary-text">
+            <strong>{open === 1 ? 'thing to do' : 'things to do'}</strong>
+            <span class="muted small" data-testid="summary">
+              {total === 0 ? 'Nothing yet' : open === 0 ? 'All clear — nice one' : `${pct}% done · ${lists?.length ?? 0} ${lists?.length === 1 ? 'list' : 'lists'}`}
+              {space ? ` · ${space.name}, ${people} ${people === 1 ? 'person' : 'people'}` : ''}
+            </span>
+          </div>
         </div>
+        {total > 0 && <Progress value={(total - open) / total} />}
       </section>
       {lists === null ? null : lists.length === 0 ? (
         <button class="empty" onClick={onNew}>

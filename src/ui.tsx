@@ -1,7 +1,6 @@
 // Small shared building blocks: icons, progress ring, bottom sheets.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
-import { Dots } from './dots';
 import { GRADIENTS, whenLabel } from './util';
 import type { ListLook } from './backend';
 
@@ -51,8 +50,49 @@ export function Ring({ value, size = 64 }: { value: number; size?: number }) {
   );
 }
 
+/** A number that counts smoothly to its new value (big, bold, gradient — see .num). */
+export function Num({ value, class: cls = '', label }: { value: number; class?: string; label?: string }) {
+  const [shown, setShown] = useState(value);
+  const from = useRef(value);
+  useEffect(() => {
+    const start = performance.now(), a = from.current, b = value;
+    if (a === b) return;
+    let raf = 0;
+    const step = (t: number) => {
+      const k = Math.min(1, (t - start) / 450);
+      const v = Math.round(a + (b - a) * (1 - Math.pow(1 - k, 3)));
+      setShown(v);
+      from.current = v;
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return <span class={`num ${cls}`} role="img" aria-label={label ?? String(value)}>{shown}</span>;
+}
+
+/** Thin rounded progress bar that fills smoothly. */
+export function Progress({ value, light }: { value: number; light?: boolean }) {
+  return (
+    <div class={`progress ${light ? 'light' : ''}`} role="progressbar" aria-valuenow={Math.round(value * 100)} aria-valuemin={0} aria-valuemax={100}>
+      <i style={{ width: `${Math.max(0, Math.min(1, value)) * 100}%` }} />
+    </div>
+  );
+}
+
+/** App mark: a ticked box in the brand gradient. */
+export function Logo({ size = 72 }: { size?: number }) {
+  return (
+    <svg class="logo" width={size} height={size} viewBox="0 0 72 72" aria-hidden="true">
+      <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d4f56a" /><stop offset="1" stop-color="#5fe3c7" /></linearGradient></defs>
+      <rect x="4" y="4" width="64" height="64" rx="22" fill="url(#lg)" />
+      <path d="M22 37.5l9.5 9.5L51 27" fill="none" stroke="#1a1030" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" />
+    </svg>
+  );
+}
+
 export function Splash() {
-  return <div class="splash"><Dots text="..." size={10} className="pulse" label="Loading" /></div>;
+  return <div class="splash"><span class="pulse"><Logo size={64} /></span></div>;
 }
 
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ComponentChildren }) {

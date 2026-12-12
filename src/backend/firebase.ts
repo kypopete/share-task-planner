@@ -132,7 +132,10 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
   let pending = 0;
   const syncListeners = new Set<() => void>();
   const emitSync = () => syncListeners.forEach((l) => l());
-  const commit = (b: ReturnType<typeof writeBatch>) => {
+  type Batch = ReturnType<typeof writeBatch>;
+  const write = (fill: (b: Batch) => void) => {
+    const b = writeBatch(db);
+    fill(b);
     pending++; emitSync();
     b.commit()
       .catch((e) => window.dispatchEvent(new CustomEvent('backend-error', { detail: e })))
@@ -140,7 +143,7 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
   };
   /** Activity + reminder docs: a separate batch whose failure is ignored, so the core list
    *  features keep working even before the Firestore rules that allow them are published. */
-  const sideCommit = (fill: (b: ReturnType<typeof writeBatch>) => void) => {
+  const sideCommit = (fill: (b: Batch) => void) => {
     const b = writeBatch(db);
     fill(b);
     b.commit().catch((e) => console.warn('activity/reminder write failed', e));
@@ -150,6 +153,11 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
       { type, by: c.user.username, at: serverTimestamp(), listId: list.id, listName: list.name, text: text.slice(0, 200) }));
   const listReminderId = (listId: string) => `list:${listId}`;
   const reminderDoc = (spaceId: string, itemId: string) => doc(db, 'spaces', spaceId, 'reminders', itemId);
+  /** Set (or with at=null, delete) the shared reminder doc that every phone schedules. */
+  const putReminder = (b: Batch, c: Ctx, id: string, list: ListRef, text: string, at: number | null) => {
+    if (at == null) b.delete(reminderDoc(c.spaceId, id));
+    else b.set(reminderDoc(c.spaceId, id), { listId: list.id, listName: list.name, text, at: Timestamp.fromMillis(at), by: c.user.username });
+  };
   const ts = (ms: number | null) => (ms == null ? null : Timestamp.fromMillis(ms));
   const itemData = (i: Item) => ({
     text: i.text, done: i.done, doneBy: i.doneBy, doneAt: ts(i.doneAt), createdBy: i.createdBy,
@@ -163,8 +171,7 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
 
   function restoreReminders(c: Ctx, list: ListRef, items: Item[]) {
     const future = items.filter((i) => i.remindAt && i.remindAt > Date.now() && !i.done);
-    if (future.length) sideCommit((sb) => future.forEach((i) => sb.set(reminderDoc(c.spaceId, i.id),
-      { listId: list.id, listName: list.name, text: i.text, at: Timestamp.fromMillis(i.remindAt!), by: c.user.username })));
+    if (future.length) sideCommit((sb) => future.forEach((i) => putReminder(sb, c, i.id, list, i.text, i.remindAt)));
   }
 
   return {
@@ -327,33 +334,30 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
 
     createList(c, look) {
       const ref = doc(listsCol(c.spaceId));
-      const b = writeBatch(db);
-      b.set(ref, {
-        name: look.name.trim(), color: look.color, icon: look.icon, total: 0, doneCount: 0, createdBy: c.user.username,
-        createdAt: serverTimestamp(), order: Date.now(), remindAt: null, ...touch(c.user),
+      write((b) => {
+        b.set(ref, {
+          name: look.name.trim(), color: look.color, icon: look.icon, total: 0, doneCount: 0, createdBy: c.user.username,
+          createdAt: serverTimestamp(), order: Date.now(), remindAt: null, ...touch(c.user),
+        });
       });
-      commit(b);
       log(c, { id: ref.id, name: look.name.trim() }, 'list_created');
       return ref.id;
     },
 
     updateList(c, list, look) {
       const name = look.name.trim();
-      const b = writeBatch(db);
-      b.update(listDoc(c.spaceId, list.id), { name, color: look.color, icon: look.icon, ...touch(c.user) });
-      commit(b);
+      write((b) => {
+        b.update(listDoc(c.spaceId, list.id), { name, color: look.color, icon: look.icon, ...touch(c.user) });
+      });
       if (list.remindAt && name !== list.name) sideCommit((sb) => sb.update(reminderDoc(c.spaceId, listReminderId(list.id)), { text: name, listName: name }));
       log(c, { id: list.id, name }, name !== list.name ? 'list_renamed' : 'list_edited', name);
     },
 
     setListReminder(c, list, at) {
-      const b = writeBatch(db);
-      b.update(listDoc(c.spaceId, list.id), { remindAt: ts(at) });
-      commit(b);
-      sideCommit((sb) => {
-        if (at == null) sb.delete(reminderDoc(c.spaceId, listReminderId(list.id)));
-        else sb.set(reminderDoc(c.spaceId, listReminderId(list.id)), { listId: list.id, listName: list.name, text: list.name, at: Timestamp.fromMillis(at), by: c.user.username });
+      write((b) => {
+        b.update(listDoc(c.spaceId, list.id), { remindAt: ts(at) });
       });
+      sideCommit((sb) => putReminder(sb, c, listReminderId(list.id), list, list.name, at));
       if (at != null) log(c, list, 'reminder_set', list.name);
     },
 
@@ -361,36 +365,35 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
       const items = await new Promise<Item[]>((res) => {
         const u = onSnapshot(itemsCol(c.spaceId, list.id), (s) => { u(); res(s.docs.map((d) => toItem(d.id, d.data({ serverTimestamps: 'estimate' })))); });
       });
-      const b = writeBatch(db);
-      items.forEach((i) => b.delete(doc(itemsCol(c.spaceId, list.id), i.id)));
-      b.delete(listDoc(c.spaceId, list.id));
-      commit(b);
+      write((b) => {
+        items.forEach((i) => b.delete(doc(itemsCol(c.spaceId, list.id), i.id)));
+        b.delete(listDoc(c.spaceId, list.id));
+      });
       sideCommit((sb) => {
-        items.forEach((i) => { if (i.remindAt) sb.delete(reminderDoc(c.spaceId, i.id)); });
-        if (list.remindAt) sb.delete(reminderDoc(c.spaceId, listReminderId(list.id)));
+        items.forEach((i) => { if (i.remindAt) putReminder(sb, c, i.id, list, '', null); });
+        if (list.remindAt) putReminder(sb, c, listReminderId(list.id), list, '', null);
       });
       log(c, list, 'list_deleted');
       return items;
     },
 
     restoreList(c, list, items) {
-      const b = writeBatch(db);
-      b.set(listDoc(c.spaceId, list.id), {
-        name: list.name, color: list.color, icon: list.icon, total: items.length, doneCount: items.filter((i) => i.done).length,
-        createdBy: list.createdBy, createdAt: Timestamp.fromMillis(list.createdAt), order: list.order, remindAt: ts(list.remindAt), ...touch(c.user),
+      write((b) => {
+        b.set(listDoc(c.spaceId, list.id), {
+          name: list.name, color: list.color, icon: list.icon, total: items.length, doneCount: items.filter((i) => i.done).length,
+          createdBy: list.createdBy, createdAt: Timestamp.fromMillis(list.createdAt), order: list.order, remindAt: ts(list.remindAt), ...touch(c.user),
+        });
+        items.forEach((i) => b.set(doc(itemsCol(c.spaceId, list.id), i.id), itemData(i)));
       });
-      items.forEach((i) => b.set(doc(itemsCol(c.spaceId, list.id), i.id), itemData(i)));
-      commit(b);
       restoreReminders(c, list, items);
-      if (list.remindAt && list.remindAt > Date.now()) sideCommit((sb) => sb.set(reminderDoc(c.spaceId, listReminderId(list.id)),
-        { listId: list.id, listName: list.name, text: list.name, at: Timestamp.fromMillis(list.remindAt!), by: c.user.username }));
+      if (list.remindAt && list.remindAt > Date.now()) sideCommit((sb) => putReminder(sb, c, listReminderId(list.id), list, list.name, list.remindAt));
       log(c, list, 'list_restored');
     },
 
     reorderList(c, listId, order) {
-      const b = writeBatch(db);
-      b.update(listDoc(c.spaceId, listId), { order });
-      commit(b);
+      write((b) => {
+        b.update(listDoc(c.spaceId, listId), { order });
+      });
     },
 
     onItems(spaceId, listId, cb) {
@@ -400,56 +403,56 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
     },
 
     addItem(c, list, text) {
-      const b = writeBatch(db);
-      b.set(doc(itemsCol(c.spaceId, list.id)), {
-        text: text.trim(), done: false, doneBy: null, doneAt: null, createdBy: c.user.username, createdAt: serverTimestamp(), order: Date.now(), remindAt: null,
+      write((b) => {
+        b.set(doc(itemsCol(c.spaceId, list.id)), {
+          text: text.trim(), done: false, doneBy: null, doneAt: null, createdBy: c.user.username, createdAt: serverTimestamp(), order: Date.now(), remindAt: null,
+        });
+        b.update(listDoc(c.spaceId, list.id), { total: increment(1), ...touch(c.user) });
       });
-      b.update(listDoc(c.spaceId, list.id), { total: increment(1), ...touch(c.user) });
-      commit(b);
       log(c, list, 'item_added', text.trim());
     },
 
     editItem(c, list, item, text) {
-      const b = writeBatch(db);
-      b.update(doc(itemsCol(c.spaceId, list.id), item.id), { text: text.trim() });
-      b.update(listDoc(c.spaceId, list.id), touch(c.user));
-      commit(b);
+      write((b) => {
+        b.update(doc(itemsCol(c.spaceId, list.id), item.id), { text: text.trim() });
+        b.update(listDoc(c.spaceId, list.id), touch(c.user));
+      });
       if (item.remindAt) sideCommit((sb) => sb.update(reminderDoc(c.spaceId, item.id), { text: text.trim() }));
       log(c, list, 'item_edited', text.trim());
     },
 
     setItemDone(c, list, item, done) {
       if (item.done === done) return;
-      const b = writeBatch(db);
-      b.update(doc(itemsCol(c.spaceId, list.id), item.id), done
-        ? { done: true, doneBy: c.user.username, doneAt: serverTimestamp(), remindAt: null }
-        : { done: false, doneBy: null, doneAt: null });
-      b.update(listDoc(c.spaceId, list.id), { doneCount: increment(done ? 1 : -1), ...touch(c.user) });
-      commit(b);
-      if (done && item.remindAt) sideCommit((sb) => sb.delete(reminderDoc(c.spaceId, item.id)));
+      write((b) => {
+        b.update(doc(itemsCol(c.spaceId, list.id), item.id), done
+          ? { done: true, doneBy: c.user.username, doneAt: serverTimestamp(), remindAt: null }
+          : { done: false, doneBy: null, doneAt: null });
+        b.update(listDoc(c.spaceId, list.id), { doneCount: increment(done ? 1 : -1), ...touch(c.user) });
+      });
+      if (done && item.remindAt) sideCommit((sb) => putReminder(sb, c, item.id, list, '', null));
       log(c, list, done ? 'item_done' : 'item_undone', item.text);
     },
 
     deleteItems(c, list, items) {
       if (!items.length) return;
-      const b = writeBatch(db);
-      items.forEach((i) => b.delete(doc(itemsCol(c.spaceId, list.id), i.id)));
-      b.update(listDoc(c.spaceId, list.id), {
-        total: increment(-items.length), doneCount: increment(-items.filter((i) => i.done).length), ...touch(c.user),
+      write((b) => {
+        items.forEach((i) => b.delete(doc(itemsCol(c.spaceId, list.id), i.id)));
+        b.update(listDoc(c.spaceId, list.id), {
+          total: increment(-items.length), doneCount: increment(-items.filter((i) => i.done).length), ...touch(c.user),
+        });
       });
-      commit(b);
-      sideCommit((sb) => items.forEach((i) => { if (i.remindAt) sb.delete(reminderDoc(c.spaceId, i.id)); }));
+      sideCommit((sb) => items.forEach((i) => { if (i.remindAt) putReminder(sb, c, i.id, list, '', null); }));
       log(c, list, 'items_deleted', items.length === 1 ? items[0].text : String(items.length));
     },
 
     restoreItems(c, list, items) {
       if (!items.length) return;
-      const b = writeBatch(db);
-      items.forEach((i) => b.set(doc(itemsCol(c.spaceId, list.id), i.id), itemData(i)));
-      b.update(listDoc(c.spaceId, list.id), {
-        total: increment(items.length), doneCount: increment(items.filter((i) => i.done).length), ...touch(c.user),
+      write((b) => {
+        items.forEach((i) => b.set(doc(itemsCol(c.spaceId, list.id), i.id), itemData(i)));
+        b.update(listDoc(c.spaceId, list.id), {
+          total: increment(items.length), doneCount: increment(items.filter((i) => i.done).length), ...touch(c.user),
+        });
       });
-      commit(b);
       restoreReminders(c, list, items);
       log(c, list, 'items_restored', items.length === 1 ? items[0].text : String(items.length));
     },
@@ -457,34 +460,31 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
     uncheckAll(c, list, items) {
       const done = items.filter((i) => i.done);
       if (!done.length) return;
-      const b = writeBatch(db);
-      done.forEach((i) => b.update(doc(itemsCol(c.spaceId, list.id), i.id), { done: false, doneBy: null, doneAt: null }));
-      b.update(listDoc(c.spaceId, list.id), { doneCount: increment(-done.length), ...touch(c.user) });
-      commit(b);
+      write((b) => {
+        done.forEach((i) => b.update(doc(itemsCol(c.spaceId, list.id), i.id), { done: false, doneBy: null, doneAt: null }));
+        b.update(listDoc(c.spaceId, list.id), { doneCount: increment(-done.length), ...touch(c.user) });
+      });
       log(c, list, 'unchecked_all', String(done.length));
     },
 
     reorderItem(c, listId, itemId, order) {
-      const b = writeBatch(db);
-      b.update(doc(itemsCol(c.spaceId, listId), itemId), { order });
-      commit(b);
+      write((b) => {
+        b.update(doc(itemsCol(c.spaceId, listId), itemId), { order });
+      });
     },
 
     setReminder(c, list, item, at) {
-      const b = writeBatch(db);
-      b.update(doc(itemsCol(c.spaceId, list.id), item.id), { remindAt: ts(at) });
-      commit(b);
-      sideCommit((sb) => {
-        if (at == null) sb.delete(reminderDoc(c.spaceId, item.id));
-        else sb.set(reminderDoc(c.spaceId, item.id), { listId: list.id, listName: list.name, text: item.text, at: Timestamp.fromMillis(at), by: c.user.username });
+      write((b) => {
+        b.update(doc(itemsCol(c.spaceId, list.id), item.id), { remindAt: ts(at) });
       });
+      sideCommit((sb) => putReminder(sb, c, item.id, list, item.text, at));
       if (at != null) log(c, list, 'reminder_set', item.text);
     },
 
     repairCounts(spaceId, listId, total, doneCount) {
-      const b = writeBatch(db);
-      b.update(listDoc(spaceId, listId), { total, doneCount });
-      commit(b);
+      write((b) => {
+        b.update(listDoc(spaceId, listId), { total, doneCount });
+      });
     },
 
     onActivity(spaceId, cb) {

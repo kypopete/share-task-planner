@@ -108,7 +108,8 @@ function UpdateBanner({ info, onDismiss, onError }: { info: UpdateInfo; onDismis
       {pct === null && <button class="link" onClick={onDismiss}>Later</button>}
       <button class="btn light sm" disabled={pct !== null && pct < 100} onClick={async () => {
         setPct(0);
-        try { await installUpdate(info, setPct); } catch (e) { setPct(null); onError((e as Error).message || 'Update failed'); }
+        try { await installUpdate(info, setPct); } catch (e) { onError((e as Error).message || 'Update failed'); }
+        setPct(null); // back to "Install" if they leave the installer without updating
       }}>Install</button>
     </div>
   );

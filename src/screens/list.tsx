@@ -61,6 +61,8 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
     pendingTicks.current.set(it.id, { item: it, timer });
   };
   const remove = (gone: Item[], message: string) => {
+    // a tick still waiting to save would otherwise try to update the deleted item
+    for (const it of gone) { const p = pendingTicks.current.get(it.id); if (p) { clearTimeout(p.timer); pendingTicks.current.delete(it.id); } }
     backend.deleteItems(ctx, list, gone);
     offerUndo(message, () => backend.restoreItems(ctx, list, gone));
   };
@@ -73,9 +75,10 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
   const row = (it: Item) => (
     <ItemRow item={it} completing={completing.has(it.id)} editing={editing === it.id} onEdit={() => setEditing(it.id)} onEndEdit={() => setEditing(null)}
       onToggle={() => toggle(it)} onSave={(t) => backend.editItem(ctx, list, it, t)}
-      onDelete={() => remove([it], `Deleted “${it.text}”`)} onReminder={() => setReminderFor(it)} />
+      onDelete={() => deleteOne(it)} onReminder={() => setReminderFor(it)} />
   );
-  const binItem = (it: Item) => remove([it], `Deleted “${it.text}”`);
+  const deleteOne = (it: Item) => remove([it], `Deleted “${it.text}”`);
+  const rowProps = (it: Item) => ({ 'data-testid': 'item', 'data-text': it.text, 'data-id': it.id });
   const setReminder = async (at: number | null) => {
     const target = reminderFor;
     setReminderFor(null);
@@ -86,7 +89,7 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
     if (at != null) onToast(`Reminder set for ${whenLabel(at)} — on both phones`);
   };
   const listDue = list.remindAt && list.remindAt > Date.now() - 3600e3 ? list.remindAt : null;
-  const swipeLeft = { label: <><Icon name="trash" />Delete</>, run: (it: Item) => remove([it], `Deleted “${it.text}”`) };
+  const swipeLeft = { label: <><Icon name="trash" />Delete</>, run: deleteOne };
 
   return (
     <>
@@ -115,8 +118,7 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
       </form>
 
       <GestureList items={todo} class="items" testId="todo" render={row}
-        rowProps={(it) => ({ 'data-testid': 'item', 'data-text': it.text, 'data-id': it.id })}
-        onMove={(it, order) => backend.reorderItem(ctx, list.id, it.id, order)} onBin={binItem}
+        rowProps={rowProps} onMove={(it, order) => backend.reorderItem(ctx, list.id, it.id, order)} onBin={deleteOne}
         swipeRight={{ label: <><Icon name="check" />Tick</>, run: toggle }} swipeLeft={swipeLeft} />
       {items && todo.length === 0 && <p class="muted small center-text">{done.length ? 'Everything’s ticked off 🎉' : 'Add the first item above.'}</p>}
       {items && items.length > 0 && items.length < 4 && (
@@ -129,8 +131,7 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
             Completed ({done.length}) <Icon name={showDone ? 'up' : 'down'} />
           </button>
           {showDone && (
-            <GestureList items={done} class="items done" testId="done" render={row} onBin={binItem}
-              rowProps={(it) => ({ 'data-testid': 'item', 'data-text': it.text, 'data-id': it.id })}
+            <GestureList items={done} class="items done" testId="done" render={row} onBin={deleteOne} rowProps={rowProps}
               swipeRight={{ label: <><Icon name="reset" />Untick</>, run: toggle }} swipeLeft={swipeLeft} />
           )}
         </>

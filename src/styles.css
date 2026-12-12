@@ -78,10 +78,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 .remind-line .icon { width: 14px; height: 14px; }
 button.remind-line { color: inherit; text-align: left; }
 .list-card.finished { filter: saturate(.75); }
-.done-pill { background: rgba(255,255,255,.92); color: #1a1030; padding: 4px 12px; font-weight: 600; }
 .lc-text h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lc-count { display: flex; align-items: flex-end; gap: 8px; font-size: 16px; }
-.lc-count span { line-height: 1; }
 .ring { flex: none; }
 .empty { border: 2px dashed var(--line); border-radius: var(--radius); padding: 34px 20px; display: flex; flex-direction: column; gap: 6px; color: var(--muted); }
 .empty strong { color: var(--text); font-size: 20px; font-weight: 600; }
@@ -197,8 +194,6 @@ button.remind-line { color: inherit; text-align: left; }
 .btn.google { background: #fff; color: #1f1f1f; display: flex; align-items: center; justify-content: center; gap: 12px; }
 
 /* compact summary on the Lists screen */
-.summary-row { display: flex; align-items: center; gap: 16px; padding: 2px 4px 4px; color: #fff; }
-.summary-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .summary-text strong { font-size: 20px; font-weight: 600; }
 .hint-line { margin: -4px 0 0; opacity: .7; }
 .pill.live.busy i { background: #ffcf8a; box-shadow: 0 0 10px #ffcf8a; }
@@ -274,7 +269,8 @@ button.remind-line { color: inherit; text-align: left; }
 .num.md { font-size: 34px; }
 .card .num { background: none; color: #fff; -webkit-background-clip: initial; background-clip: initial; }
 .dark-text .num { color: #1a1030; }
-.summary-row { flex-direction: column; align-items: stretch; gap: 14px; padding: 0 2px 6px; }
+.summary-row { display: flex; flex-direction: column; gap: 14px; padding: 0 2px 6px; color: #fff; }
+.summary-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .summary-line { display: flex; align-items: flex-end; gap: 16px; }
 .summary-line .summary-text { padding-bottom: 8px; }
 .count-line { display: flex; align-items: baseline; gap: 8px; }

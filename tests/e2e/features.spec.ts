@@ -114,6 +114,15 @@ test('swipe, reorder, undo, untick all, activity and reminders across two phones
   await expect(item(pete, 'Sun cream')).toBeVisible();
   await expect(item(sam, 'Sun cream')).toBeVisible();
 
+  // ── Tick then delete straight away: the delayed save must not hit the deleted item ──
+  await pete.getByTestId('add-input').fill('Gum');
+  await pete.getByTestId('add-input').press('Enter');
+  await item(pete, 'Gum').getByTestId('check').click();
+  await swipe(pete, item(pete, 'Gum'), -160);
+  await expect(item(sam, 'Gum')).toHaveCount(0);
+  await pete.waitForTimeout(1200);
+  await expect(pete.getByTestId('toast')).toHaveCount(0);
+
   // ── Press-and-hold drag: move Snacks to the top; Sam sees the new order ──
   expect(await texts(pete, 'todo')).toEqual(['Passports', 'Sun cream', 'Snacks']);
   await longPressDrag(pete, item(pete, 'Snacks'), item(pete, 'Passports'));

@@ -124,6 +124,8 @@ test('nudges: sent as yourself, only the read list changes, outsiders see nothin
   await assertFails(setDoc(doc(as('pete'), 'spaces/s1/nudges/n2'), { ...n, from: 'sam', fromUid: 'sam' }));
   await assertFails(setDoc(doc(as('pete'), 'spaces/s1/nudges/n3'), { ...n, pushed: true }));
   await assertFails(setDoc(doc(as('pete'), 'spaces/s1/nudges/n4'), { ...n, message: 'x'.repeat(301) }));
+  await assertFails(setDoc(doc(as('pete'), 'spaces/s1/nudges/n6'), { ...n, at: Timestamp.fromMillis(Date.now() + 864e5) }));
+  await assertFails(setDoc(doc(as('pete'), 'spaces/s1/nudges/n7'), { ...n, listName: 'x'.repeat(61) }));
   await assertFails(setDoc(doc(as('eve'), 'spaces/s1/nudges/n5'), { ...n, from: 'eve', fromUid: 'eve', readBy: ['eve'] }));
   await assertFails(getDoc(doc(as('eve'), 'spaces/s1/nudges/n1')));
   await assertSucceeds(getDoc(doc(as('sam'), 'spaces/s1/nudges/n1')));

@@ -104,7 +104,7 @@ export function Main({ user, spaceId, onToast, update, onCheckUpdate }: {
   // When you last looked at each list (this phone), for "since you last looked" and the dots on cards.
   const [seen, setSeen] = useState<Seen | null>(() => loadSeen(spaceId, user.uid));
   useEffect(() => {
-    if (!lists || seen) return;
+    if (!lists?.length || seen) return; // (an empty first snapshot may just be an empty cache)
     // first run: everything that's already there counts as seen
     const s = Object.fromEntries(lists.map((l) => [l.id, Date.now()]));
     saveSeen(spaceId, user.uid, s);

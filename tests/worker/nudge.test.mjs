@@ -19,10 +19,11 @@ async function idToken(sub, over = {}) {
 }
 
 const str = (s) => ({ stringValue: s });
-let docs, calls;
+let docs, calls, times;
 beforeEach(() => {
   _resetCaches();
   calls = [];
+  times = {};
   docs = {
     'spaces/s1': { members: { arrayValue: { values: [str('pete'), str('sam')] } } },
     'spaces/s1/nudges/n1': { from: str('sam'), fromUid: str('sam'), listId: str('l1'), listName: str('Shopping'), left: { integerValue: '3' }, pushed: { booleanValue: false } },
@@ -43,8 +44,14 @@ beforeEach(() => {
     }
     const path = decodeURIComponent(url.split('/documents/')[1].split('?')[0]);
     if (method === 'DELETE') { delete docs[path]; return res({}); }
-    if (method === 'PATCH') { Object.assign(docs[path], JSON.parse(init.body).fields); return res({}); }
-    if (docs[path]) return res({ name: path, fields: docs[path] });
+    if (method === 'PATCH') {
+      const pre = new URL(url).searchParams.get('currentDocument.updateTime');
+      if (pre && pre !== (times[path] ?? 't0')) return res({ error: { status: 'FAILED_PRECONDITION' } }, 400);
+      Object.assign(docs[path], JSON.parse(init.body).fields);
+      times[path] = `t${Number((times[path] ?? 't0').slice(1)) + 1}`;
+      return res({});
+    }
+    if (docs[path]) return res({ name: path, fields: docs[path], updateTime: times[path] ?? 't0' });
     const kids = Object.keys(docs).filter((k) => k.startsWith(`${path}/`) && !k.slice(path.length + 1).includes('/'));
     if (kids.length) return res({ documents: kids.map((k) => ({ name: `projects/p/databases/(default)/documents/${k}`, fields: docs[k] })) });
     return res({ error: 'nope' }, 404);
@@ -71,6 +78,12 @@ test('pushes to the other member only, drops dead tokens, marks the nudge pushed
   // a retry doesn't push twice
   const again = await call(await idToken('sam'));
   assert.equal(again.body.already, true);
+});
+
+test('two calls at once push the nudge only once', async () => {
+  const [a, b] = await Promise.all([call(await idToken('sam')), call(await idToken('sam'))]);
+  assert.equal(a.body.sent + b.body.sent, 1);
+  assert.equal(calls.filter((c) => c.url.includes('fcm') && JSON.parse(c.body).message.token === 'tok-pete').length, 1);
 });
 
 test('only the sender can push their nudge', async () => {

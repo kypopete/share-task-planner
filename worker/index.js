@@ -39,6 +39,10 @@ async function handle(req, env) {
   const members = space.members ?? [];
   if (!members.includes(uid) || nudge.fromUid !== uid) throw new HttpError(403, 'not your nudge');
   if (nudge.pushed) return json({ ok: true, sent: 0, already: true });
+  // Claim it first (only succeeds if nobody changed it since we read it), so a retry racing this
+  // call can't send the same nudge twice.
+  if (!(await fs.patch(`spaces/${spaceId}/nudges/${nudgeId}`, { pushed: { booleanValue: true } }, nudge._updateTime)))
+    return json({ ok: true, sent: 0, already: true });
 
   const devices = (await fs.list(`spaces/${spaceId}/devices`)).filter((d) => d.uid !== uid && members.includes(d.uid));
   const left = Number(nudge.left ?? 0);
@@ -63,7 +67,6 @@ async function handle(req, env) {
       if (r.status === 404 || err.includes('UNREGISTERED')) await fs.delete(`spaces/${spaceId}/devices/${d.id}`); // app uninstalled / token rotated
     }
   }
-  await fs.patch(`spaces/${spaceId}/nudges/${nudgeId}`, { pushed: { booleanValue: true } });
   return json({ ok: true, sent });
 }
 
@@ -127,16 +130,21 @@ function firestore(project, token) {
       const r = await fetch(`${base}/${path}`, { headers: h });
       if (r.status === 404) return null;
       if (!r.ok) throw new Error(`firestore get ${r.status} ${await r.text()}`);
-      return fields((await r.json()).fields);
+      const d = await r.json();
+      return { ...fields(d.fields), _updateTime: d.updateTime };
     },
     async list(path) {
       const r = await fetch(`${base}/${path}?pageSize=50`, { headers: h });
       if (!r.ok) throw new Error(`firestore list ${r.status} ${await r.text()}`);
       return ((await r.json()).documents ?? []).map((d) => ({ id: d.name.split('/').pop(), ...fields(d.fields) }));
     },
-    async patch(path, f) {
-      const r = await fetch(`${base}/${path}?${Object.keys(f).map((k) => `updateMask.fieldPaths=${k}`).join('&')}`, { method: 'PATCH', headers: h, body: JSON.stringify({ fields: f }) });
+    /** Returns false if `ifUpdateTime` is given and the document changed since then. */
+    async patch(path, f, ifUpdateTime) {
+      const pre = ifUpdateTime ? `&currentDocument.updateTime=${encodeURIComponent(ifUpdateTime)}` : '';
+      const r = await fetch(`${base}/${path}?${Object.keys(f).map((k) => `updateMask.fieldPaths=${k}`).join('&')}${pre}`, { method: 'PATCH', headers: h, body: JSON.stringify({ fields: f }) });
+      if (ifUpdateTime && (r.status === 400 || r.status === 409 || r.status === 412)) return false;
       if (!r.ok) throw new Error(`firestore patch ${r.status} ${await r.text()}`);
+      return true;
     },
     async delete(path) { await fetch(`${base}/${path}`, { method: 'DELETE', headers: h }); },
   };

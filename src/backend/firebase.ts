@@ -25,6 +25,7 @@ import {
   getDoc,
   getDocs,
   setDoc,
+  deleteDoc,
   where,
   onSnapshot,
   writeBatch,
@@ -153,8 +154,8 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
     fill(b);
     pending++; emitSync();
     b.commit()
-      .catch((e) => window.dispatchEvent(new CustomEvent('backend-error', { detail: e })))
       .then(() => { if (pending === 1) markSynced(); })
+      .catch((e) => window.dispatchEvent(new CustomEvent('backend-error', { detail: e })))
       .finally(() => { pending--; emitSync(); });
   };
   /** Activity + reminder docs: a separate batch whose failure is ignored, so the core list
@@ -190,6 +191,7 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
   // Nudges are pushed to the other phones by a tiny Cloudflare Worker (it holds the key that can
   // send notifications). If the call fails — say we're offline — it's retried when back online.
   let pushSpace = '';
+  let pushDevice: { spaceId: string; token: string } | null = null;
   async function push(spaceId: string, nudgeId: string) {
     if (!NUDGE_URL || useEmulator) return;
     try {
@@ -282,6 +284,12 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
     },
 
     async signOut() {
+      // Stop this phone getting the old account's nudges (best effort: don't hang if offline).
+      if (pushDevice) {
+        const { spaceId, token } = pushDevice;
+        pushDevice = null;
+        await Promise.race([deleteDoc(doc(db, 'spaces', spaceId, 'devices', token)).catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
+      }
       await fbSignOut(auth);
     },
 
@@ -595,6 +603,7 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
     },
 
     registerPushToken(c, token) {
+      pushDevice = { spaceId: c.spaceId, token };
       sideCommit((b) => b.set(doc(db, 'spaces', c.spaceId, 'devices', token), { uid: c.user.uid, updatedAt: serverTimestamp() }));
     },
 

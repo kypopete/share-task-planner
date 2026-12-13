@@ -91,6 +91,10 @@ service cloud.firestore {
           && request.resource.data.fromUid == me()
           && request.resource.data.from == get(spacePath(spaceId)).data.memberNames[me()]
           && request.resource.data.message is string && request.resource.data.message.size() <= 300
+          && shortText(request.resource.data.listName, 60)
+          && request.resource.data.listId is string && request.resource.data.listId.size() <= 64
+          && request.resource.data.left is int
+          && request.resource.data.at == request.time
           && request.resource.data.readBy == [me()]
           && request.resource.data.pushed == false;
         allow update: if isMember(spaceId)

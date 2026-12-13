@@ -157,7 +157,11 @@ console.log('alarm manager:', sh(`adb shell dumpsys alarm | grep -c ${PKG} || tr
 await sleep(500);
 adbShot('06-reminder-set');
 
-step('Sam moves an item to High priority; Android shows it in the High panel');
+step('Sam turns on priorities and adds a High one; Android shows it in the High panel');
+await sam.getByTestId('list-menu').click();
+await sam.getByTestId('menu-edit').click();
+await sam.getByTestId('priorities-toggle').check();
+await sam.getByTestId('create-list').click();
 await sam.getByTestId('prio-high').click();
 await sam.getByTestId('add-input').fill('Plasters');
 await sam.getByTestId('add-btn').click();

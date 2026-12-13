@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "349508503810",
+    "project_id": "share-task-planner",
+    "storage_bucket": "share-task-planner.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:349508503810:android:794613fd05ceb7f4a61a1b",
+        "android_client_info": {
+          "package_name": "uk.kypopete.planner"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "349508503810-srd8gsk8um60ioj7upsc9t85hf5be7ad.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCM0oPAld3bUXJVlv39xvOVB72YMxu8jqA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "349508503810-srd8gsk8um60ioj7upsc9t85hf5be7ad.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

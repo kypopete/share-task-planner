@@ -30,8 +30,8 @@ async function signUp(p: Page, user: string) {
 
 /** Horizontal drag with the mouse (pointer events), like a finger swipe. */
 const centre = async (row: Locator) => { await row.evaluate((el) => el.scrollIntoView({ block: 'center' })); await row.page().waitForTimeout(100); };
-async function swipe(p: Page, row: Locator, dx: number) {
-  await centre(row);
+async function swipe(p: Page, row: Locator, dx: number, scroll = true) {
+  if (scroll) await centre(row);
   const b = (await row.boundingBox())!;
   const y = b.y + b.height / 2, x = b.x + b.width / 2;
   await p.mouse.move(x, y);
@@ -121,8 +121,9 @@ test('swipe, reorder, undo, untick all, activity and reminders across two phones
   // ── Tick then delete straight away: the delayed save must not hit the deleted item ──
   await pete.getByTestId('add-input').fill('Gum');
   await pete.getByTestId('add-input').press('Enter');
+  await centre(item(pete, 'Gum')); // scroll first: the swipe must land within the tick's 0.7s delay
   await item(pete, 'Gum').getByTestId('check').click();
-  await swipe(pete, item(pete, 'Gum'), -160);
+  await swipe(pete, item(pete, 'Gum'), -160, false);
   await expect(item(sam, 'Gum')).toHaveCount(0);
   await pete.waitForTimeout(1200);
   await expect(pete.getByTestId('toast')).toHaveCount(0);

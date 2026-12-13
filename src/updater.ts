@@ -1,4 +1,5 @@
 import { Capacitor, CapacitorHttp, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import { WORKER_URL } from './push-config';
 
 export const APP_VERSION: string = import.meta.env.VITE_APP_VERSION || '0.0.0-dev';
 export const VERSION_CODE: number = Number(import.meta.env.VITE_VERSION_CODE || 0);
@@ -18,20 +19,27 @@ interface AppUpdaterPlugin {
 const AppUpdater = registerPlugin<AppUpdaterPlugin>('AppUpdater');
 
 /**
- * Each release publishes version.json next to the APK. Reading it is a plain file download
- * (no API rate limit, which mobile networks and CI runners share per IP); on the phone it goes
- * through native HTTP, which isn't subject to browser CORS. Falls back to the GitHub API.
+ * Each release publishes version.json next to the APK: on the app's Cloudflare Worker (works with a
+ * private repo) and on GitHub Releases. Reading it is a plain file download (no API rate limit); on
+ * the phone it goes through native HTTP, which isn't subject to browser CORS. Last resort: GitHub API.
  */
+async function versionJson(url: string): Promise<UpdateInfo | null> {
+  try {
+    const r = await CapacitorHttp.get({ url, responseType: 'json', headers: { 'cache-control': 'no-cache' } });
+    const v = typeof r.data === 'string' ? JSON.parse(r.data) : r.data;
+    if (r.status === 200 && v?.code && v?.apk) return { version: v.version, code: Number(v.code), apkUrl: v.apk, notes: v.notes ?? '' };
+    console.info(`[updates] ${url}: HTTP ${r.status}`);
+  } catch (e) {
+    console.info(`[updates] ${url} failed`, e);
+  }
+  return null;
+}
+
 async function latestRelease(): Promise<UpdateInfo | null> {
   if (Capacitor.isNativePlatform()) {
-    try {
-      const r = await CapacitorHttp.get({ url: `https://github.com/${REPO}/releases/latest/download/version.json`, responseType: 'json' });
-      const v = typeof r.data === 'string' ? JSON.parse(r.data) : r.data;
-      if (r.status === 200 && v?.code && v?.apk) return { version: v.version, code: Number(v.code), apkUrl: v.apk, notes: v.notes ?? '' };
-      console.info(`[updates] version.json: HTTP ${r.status}`);
-    } catch (e) {
-      console.info('[updates] version.json failed', e);
-    }
+    if (WORKER_URL) { const v = await versionJson(`${WORKER_URL}/updates/version.json`); if (v) return v; }
+    const v = await versionJson(`https://github.com/${REPO}/releases/latest/download/version.json`);
+    if (v) return v;
   }
   const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
   if (!r.ok) {

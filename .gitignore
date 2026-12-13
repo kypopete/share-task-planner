@@ -9,3 +9,4 @@ playwright-report/
 emulators.log
 preview.log
 *-debug.log
+worker/public/

@@ -48,20 +48,22 @@ Capacitor needs Node 24+.
    SHA-1 `C0:C6:AB:8B:3D:A2:F2:00:F8:C6:FF:BF:B4:63:02:FF:FB:B0:73:48`; put the Web client ID in
    `googleWebClientId`. Check a fingerprint with `apksigner verify --print-certs planner.apk`, never by eye.
 
-## Nudge push notifications (one-time, free)
+## Cloudflare Worker: app updates + nudge push (one-time, free)
 
-Nudges always appear in the in-app Inbox. To make them pop up on the other phone **even when the app is
-closed**, a tiny Cloudflare Worker (`worker/`) sends them through Firebase Cloud Messaging:
+The repo is private, so phones can't download releases from GitHub. A tiny Cloudflare Worker (`worker/`)
+hosts the latest APK and `version.json` for the in-app updater, and pushes nudges to the other phone
+through Firebase Cloud Messaging (so they pop up even when the app is closed; without it they still
+appear in the in-app Inbox):
 
 1. `android/app/google-services.json`: Firebase → Project settings → Your apps → the Android app → download.
    (It holds the same public identifiers as `src/firebase-config.ts`, so it is fine in this public repo.)
 2. Secret `FIREBASE_SERVICE_ACCOUNT`: Firebase → Project settings → Service accounts → Generate new private
    key; paste the whole JSON file. It also lets CI publish `firestore.rules` automatically.
 3. Secrets `CLOUDFLARE_API_TOKEN` (Cloudflare → My Profile → API Tokens → "Edit Cloudflare Workers" template)
-   and `CLOUDFLARE_ACCOUNT_ID`. Open Workers & Pages once in the dashboard first so the account has a
+   and `CLOUDFLARE_ACCOUNT_ID` (both required). Open Workers & Pages once in the dashboard first so the account has a
    workers.dev subdomain.
 
-CI deploys the worker on every push to main and builds its address into the app.
+CI deploys the worker with each release (after all tests pass) and builds its address into the app.
 
 ## Secrets
 

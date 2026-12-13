@@ -1,8 +1,12 @@
-# Cloudflare Worker that pushes nudges to the other phone. Deployed by GitHub Actions.
+# Cloudflare Worker: pushes nudges to the other phone and hosts app updates. Deployed by GitHub Actions.
 name = "planner-nudge"
 main = "index.js"
 compatibility_date = "2026-11-01"
 workers_dev = true
+
+# App updates: CI puts the latest APK and version.json in public/updates/ when it publishes a release.
+[assets]
+directory = "./public"
 
 [vars]
 FIREBASE_PROJECT_ID = "share-task-planner"

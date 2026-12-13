@@ -22,7 +22,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 
 /**
- * Downloads a release APK from GitHub and hands it to Android's package installer.
+ * Downloads a release APK (GitHub or the app's Cloudflare Worker) and hands it to Android's package installer.
  * Android always shows its own "Update this app?" confirmation; the first time it also asks the
  * user to allow "Install unknown apps" for Planner.
  */
@@ -32,8 +32,8 @@ public class AppUpdaterPlugin extends Plugin {
     @PluginMethod
     public void install(PluginCall call) {
         String url = call.getString("url");
-        if (url == null || !url.startsWith("https://github.com/")) {
-            call.reject("Refusing to download an update from outside GitHub");
+        if (!trusted(url)) {
+            call.reject("Refusing to download an update from " + url);
             return;
         }
         Context ctx = getContext();
@@ -67,6 +67,18 @@ public class AppUpdaterPlugin extends Plugin {
                 call.reject("Download failed: " + e.getMessage());
             }
         }).start();
+    }
+
+    /** Updates come from GitHub Releases or from the app's own Cloudflare Worker (private repo). */
+    private static boolean trusted(String url) {
+        if (url == null) return false;
+        if (url.startsWith("https://github.com/")) return true;
+        try {
+            URL u = new URL(url);
+            return "https".equals(u.getProtocol()) && u.getHost().startsWith("planner-nudge.") && u.getHost().endsWith(".workers.dev");
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     private void download(String start, File out) throws IOException {

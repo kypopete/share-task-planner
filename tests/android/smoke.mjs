@@ -109,6 +109,8 @@ await sleep(3000);
 await phone.getByTestId('add-input').fill('Bread (added offline)');
 await phone.getByTestId('add-btn').click();
 await phone.locator('[data-testid="item"][data-text="Bread (added offline)"]').waitFor(T);
+await phone.getByTestId('offline-line').getByText('synced').waitFor(T);
+console.log('offline line:', await phone.getByTestId('offline-line').innerText());
 adbShot('04-offline-edit');
 sh('adb shell cmd connectivity airplane-mode disable');
 await sam.locator('[data-testid="item"][data-text="Bread (added offline)"]').waitFor({ timeout: 120_000 });
@@ -120,6 +122,8 @@ await sam.getByTestId('done').getByText(`✓ ${PETE}`).waitFor(T);
 step('Swipe left to delete on Android, then Undo; Sam sees both');
 {
   const row = phone.locator('[data-testid="item"][data-text="Bread (added offline)"]');
+  await row.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await sleep(300);
   const b = await row.boundingBox();
   const y = b.y + b.height / 2, x = b.x + b.width / 2;
   await phone.mouse.move(x, y);
@@ -149,9 +153,31 @@ console.log('alarm manager:', sh(`adb shell dumpsys alarm | grep -c ${PKG} || tr
 await sleep(500);
 adbShot('06-reminder-set');
 
+step('Sam moves an item to High priority; Android shows it in the High panel');
+await sam.getByTestId('prio-high').click();
+await sam.getByTestId('add-input').fill('Plasters');
+await sam.getByTestId('add-btn').click();
+await phone.locator('[data-testid="item"][data-text="Plasters"][data-priority="high"]').waitFor(T);
+await phone.evaluate(() => window.scrollTo(0, 0));
+await sleep(500);
+adbShot('06b-priority-panels');
+
+step('Sam nudges Pete; the Android app shows it and opens the message');
+await sam.getByTestId('nudge-btn').click();
+await sam.getByTestId('nudge-text').fill('Pick up plasters please');
+await sam.getByTestId('nudge-send').click();
+await phone.getByTestId('nudge-arrival').waitFor(T);
+await sleep(400);
+adbShot('06c-nudge-arrives');
+await phone.getByTestId('nudge-arrival').click();
+await phone.getByTestId('nudge-message').getByText('Pick up plasters please').waitFor(T);
+adbShot('06d-nudge-open');
+await phone.getByTestId('nudge-open-list').click();
+await phone.getByTestId('list-title').getByText('Groceries').waitFor(T);
+
 step('Home screen on Android');
 await phone.getByTestId('back').click();
-await phone.locator('[data-testid="list-card"][data-name="Groceries"]').getByRole('img', { name: '2 of 4 done' }).waitFor(T);
+await phone.locator('[data-testid="list-card"][data-name="Groceries"]').getByRole('img', { name: '2 of 5 done' }).waitFor(T);
 await sleep(500);
 adbShot('07-android-home');
 
@@ -176,7 +202,8 @@ step('Drag a list onto the bin on Android; Sam sees it go; Undo brings it back')
 }
 
 step('Activity tab on Android shows Sam\'s changes');
-await phone.getByTestId('nav-clock').click();
+await phone.getByTestId('nav-inbox').click();
+await phone.getByTestId('inbox-activity').click();
 await phone.getByTestId('activity').getByText(`${SAM}`).first().waitFor(T);
 await sleep(400);
 adbShot('09-android-activity');

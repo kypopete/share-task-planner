@@ -1,13 +1,15 @@
 // A list whose rows can be long-pressed and dragged into a new order, and/or swiped
 // (right / left) to trigger an action. Works with touch and mouse; normal vertical
 // scrolling still works because nothing happens until a gesture is clearly recognised.
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { buzz, orderBetween } from './util';
 
 const LONG_PRESS_MS = 380;
 const SWIPE_TRIGGER = 90; // px
 const SLOP = 10; // px of movement before we decide what the finger is doing
+const PANEL_SPACE = 10; // px between section panels
+const PANEL_PAD = 14; // px of panel below its last row
 
 interface Sortable { id: string; order: number }
 
@@ -32,8 +34,13 @@ interface Props<T extends Sortable> {
   rowProps?: (item: T) => Record<string, unknown>;
   class?: string;
   testId?: string;
-  /** Long-press and drag to reorder; called with the dragged item's new sort key. */
-  onMove?: (item: T, order: number) => void;
+  /** Long-press and drag to reorder; called with the dragged item's new sort key (and, in a
+   *  sectioned list, the section it was dropped in). */
+  onMove?: (item: T, order: number, section?: string) => void;
+  /** Sectioned list: returns a section key for header rows (null for normal rows). Each section is
+   *  drawn as a panel behind its rows; rows can be dragged between sections. The first row must be
+   *  a header. */
+  section?: (item: T) => string | null;
   swipeRight?: { label: ComponentChildren; run: (item: T) => void };
   swipeLeft?: { label: ComponentChildren; run: (item: T) => void };
   /** Dropping a dragged row on the bin (the + button while dragging) calls this. */
@@ -42,12 +49,13 @@ interface Props<T extends Sortable> {
 
 type Mode = 'idle' | 'pending' | 'swipe' | 'drag' | 'scroll';
 
-export function GestureList<T extends Sortable>({ items, render, rowProps, class: cls, testId, onMove, swipeRight, swipeLeft, onBin }: Props<T>) {
+export function GestureList<T extends Sortable>({ items, render, rowProps, class: cls, testId, onMove, swipeRight, swipeLeft, onBin, section }: Props<T>) {
   const ul = useRef<HTMLUListElement>(null);
+  const panels = useRef<HTMLDivElement>(null);
   const g = useRef({
     mode: 'idle' as Mode, item: null as T | null, li: null as HTMLLIElement | null, fg: null as HTMLElement | null,
     x0: 0, y0: 0, dx: 0, dy: 0, pid: 0, timer: 0 as unknown as ReturnType<typeof setTimeout>,
-    rows: [] as { li: HTMLLIElement; mid: number; h: number }[], from: 0, to: 0, gap: 8, swallowClick: false,
+    rows: [] as { li: HTMLLIElement; top: number; mid: number; h: number }[], from: 0, to: 0, gap: 8, swallowClick: false,
     bin: null as DOMRect | null, overBin: false, rect: null as DOMRect | null,
   });
 
@@ -61,6 +69,35 @@ export function GestureList<T extends Sortable>({ items, render, rowProps, class
   }, []);
 
   const lis = () => Array.from(ul.current?.children ?? []) as HTMLLIElement[];
+
+  /** Size each section's panel to span its header and rows. `shift(i)` is how far row i is
+   *  currently being moved by a drag, so panels grow and shrink as rows move between them. */
+  function layoutPanels(rows: { li: HTMLLIElement; top: number; h: number }[], shift: (i: number) => number = () => 0) {
+    const box = panels.current;
+    if (!box || !section || !rows.length) return;
+    const origin = box.getBoundingClientRect().top;
+    // read headers from the DOM: this also runs from a ResizeObserver that may hold older props
+    const heads = rows.map((r, i) => (r.li.classList.contains('section-head') ? i : -1)).filter((i) => i >= 0);
+    const last = rows[rows.length - 1];
+    heads.forEach((hi, k) => {
+      const el = box.children[k] as HTMLElement | undefined;
+      if (!el || !rows[hi]) return;
+      const top = rows[hi].top + shift(hi) - origin;
+      const next = heads[k + 1];
+      const bottom = next != null ? rows[next].top + shift(next) - PANEL_SPACE - origin : last.top + last.h + PANEL_PAD - origin;
+      el.style.top = `${top}px`;
+      el.style.height = `${Math.max(0, bottom - top)}px`;
+    });
+  }
+  const measure = () => lis().map((li) => { const r = li.getBoundingClientRect(); return { li, top: r.top, mid: r.top + r.height / 2, h: r.height }; });
+  useLayoutEffect(() => { if (section && g.current.mode !== 'drag') layoutPanels(measure()); });
+  useEffect(() => {
+    if (!section) return;
+    const relayout = () => { if (g.current.mode !== 'drag') layoutPanels(measure()); };
+    const ro = new ResizeObserver(relayout);
+    if (ul.current) ro.observe(ul.current);
+    return () => ro.disconnect();
+  }, [!!section]);
 
   function reset(animate: boolean) {
     const s = g.current;
@@ -82,7 +119,7 @@ export function GestureList<T extends Sortable>({ items, render, rowProps, class
     buzz(true);
     try { s.li.setPointerCapture(s.pid); } catch { /* pointer already gone */ }
     const all = lis();
-    s.rows = all.map((li) => { const r = li.getBoundingClientRect(); return { li, mid: r.top + r.height / 2, h: r.height }; });
+    s.rows = measure();
     s.from = s.to = all.indexOf(s.li);
     s.rect = s.li.getBoundingClientRect();
     s.gap = parseFloat(getComputedStyle(ul.current!).rowGap) || 8;
@@ -97,6 +134,7 @@ export function GestureList<T extends Sortable>({ items, render, rowProps, class
 
   function onDown(e: PointerEvent, item: T) {
     if (e.button !== 0) return;
+    if (section?.(item) != null) return; // headers stay put
     if ((e.target as HTMLElement).closest('input, textarea, [data-nogesture]')) return;
     const s = g.current;
     reset(false);
@@ -155,15 +193,21 @@ export function GestureList<T extends Sortable>({ items, render, rowProps, class
       const centre = me.mid + s.dy;
       let to = 0;
       s.rows.forEach((r, i) => { if (i !== s.from && r.mid < centre) to++; });
+      if (section && to === 0) to = 1; // nothing goes above the first section's header
       s.to = over ? s.from : to;
       const shift = me.h + s.gap;
+      const yOf = (i: number) => {
+        if (i === s.from) return 0;
+        if (s.from < s.to && i > s.from && i <= s.to) return -shift;
+        if (s.to < s.from && i >= s.to && i < s.from) return shift;
+        return 0;
+      };
       s.rows.forEach((r, i) => {
         if (i === s.from) return;
-        let y = 0;
-        if (s.from < s.to && i > s.from && i <= s.to) y = -shift;
-        if (s.to < s.from && i >= s.to && i < s.from) y = shift;
+        const y = yOf(i);
         r.li.style.transform = y ? `translateY(${y}px)` : '';
       });
+      layoutPanels(s.rows, yOf);
     }
   }
 
@@ -177,14 +221,25 @@ export function GestureList<T extends Sortable>({ items, render, rowProps, class
     if (s.mode === 'drag' && item && s.overBin && onBin) onBin(item);
     else if (s.mode === 'drag' && item && onMove && s.to !== s.from) {
       const rest = items.filter((x) => x.id !== item.id);
-      onMove(item, orderBetween(rest[s.to - 1]?.order, rest[s.to]?.order));
+      if (section) {
+        // the section is the nearest header above the drop point; neighbours from that section only
+        let key = '';
+        for (let i = s.to - 1; i >= 0; i--) { const k = section(rest[i]); if (k != null) { key = k; break; } }
+        const before = rest[s.to - 1], after = rest[s.to];
+        const ord = (x: T | undefined) => (x && section(x) == null ? x.order : undefined);
+        onMove(item, orderBetween(ord(before), ord(after)), key);
+      } else onMove(item, orderBetween(rest[s.to - 1]?.order, rest[s.to]?.order));
     }
+    const wasDrag = s.mode === 'drag';
     reset(s.mode === 'swipe');
+    if (wasDrag && section) layoutPanels(measure());
   }
 
-  return (
-    <ul ref={ul} class={cls} data-testid={testId}>
-      {items.map((item) => (
+  const list = (
+    <ul ref={ul} class={`${cls ?? ''} ${section ? 'sectioned' : ''}`} data-testid={testId}>
+      {items.map((item) => section?.(item) != null ? (
+        <li key={item.id} class="srow section-head" {...(rowProps?.(item) ?? {})}>{render(item)}</li>
+      ) : (
         <li key={item.id} class={`srow ${swipeRight || swipeLeft ? 'swipeable' : ''} ${onMove || onBin ? 'sortable' : ''}`} {...(rowProps?.(item) ?? {})}
           onPointerDown={(e) => onDown(e as unknown as PointerEvent, item)}
           onPointerMove={(e) => onMovePtr(e as unknown as PointerEvent)}
@@ -202,5 +257,14 @@ export function GestureList<T extends Sortable>({ items, render, rowProps, class
         </li>
       ))}
     </ul>
+  );
+  if (!section) return list;
+  return (
+    <div class="sections">
+      <div class="panels" ref={panels} aria-hidden="true">
+        {items.filter((it) => section(it) != null).map((it) => <div key={it.id} class={`panel panel-${section(it)}`} />)}
+      </div>
+      {list}
+    </div>
   );
 }

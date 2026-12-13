@@ -1,0 +1,9 @@
+# Cloudflare Worker that pushes nudges to the other phone. Deployed by GitHub Actions.
+name = "planner-nudge"
+main = "index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[vars]
+FIREBASE_PROJECT_ID = "share-task-planner"
+# FIREBASE_SERVICE_ACCOUNT (secret): the service-account JSON from Firebase → Project settings → Service accounts

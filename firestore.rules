@@ -81,13 +81,39 @@ service cloud.firestore {
           && request.resource.data.at is timestamp;
       }
 
+      // Nudges: a member pokes the others about a list. Only the reader list can change afterwards
+      // (each member adds themselves when they open it); the push worker uses an admin key.
+      match /nudges/{nudgeId} {
+        allow read: if isMember(spaceId);
+        allow create: if isMember(spaceId)
+          && request.resource.data.keys().hasOnly(['from', 'fromUid', 'listId', 'listName', 'left', 'message', 'at', 'readBy', 'pushed'])
+          && request.resource.data.fromUid == me()
+          && request.resource.data.from == get(spacePath(spaceId)).data.memberNames[me()]
+          && request.resource.data.message is string && request.resource.data.message.size() <= 300
+          && request.resource.data.readBy == [me()]
+          && request.resource.data.pushed == false;
+        allow update: if isMember(spaceId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy'])
+          && request.resource.data.readBy.removeAll(resource.data.readBy).hasOnly([me()])
+          && request.resource.data.readBy.hasAll(resource.data.readBy);
+      }
+
+      // This phone's push token, so nudges reach it when the app is closed. Not readable by apps.
+      match /devices/{token} {
+        allow create, update: if isMember(spaceId)
+          && request.resource.data.keys().hasOnly(['uid', 'updatedAt'])
+          && request.resource.data.uid == me();
+        allow delete: if isMember(spaceId) && resource.data.uid == me();
+      }
+
       match /lists/{listId} {
         allow read, delete: if isMember(spaceId);
         allow create, update: if isMember(spaceId) && shortText(request.resource.data.name, 60);
 
         match /items/{itemId} {
           allow read, delete: if isMember(spaceId);
-          allow create, update: if isMember(spaceId) && shortText(request.resource.data.text, 500);
+          allow create, update: if isMember(spaceId) && shortText(request.resource.data.text, 500)
+            && request.resource.data.get('priority', 'normal') in ['high', 'normal', 'low'];
         }
       }
     }

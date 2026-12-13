@@ -1,6 +1,7 @@
 // Sharing (invite code, people) and Settings (account, app version, updates, sign out).
 import { useState } from 'preact/hooks';
-import { backend, type SessionUser, type Space } from '../backend';
+import { backend, type SessionUser, type Space, type SyncState } from '../backend';
+import { timeAgo } from '../util';
 import { Icon, NameSheet } from '../ui';
 import { APP_VERSION, type UpdateInfo } from '../updater';
 import { setSoundOn, soundOn } from '../celebrate';
@@ -46,7 +47,7 @@ export function Share({ space, user, onToast }: { space: Space | null; user: Ses
   );
 }
 
-export function Settings({ user, update, onCheckUpdate }: { user: SessionUser; update: UpdateInfo | null; onCheckUpdate: () => Promise<void> }) {
+export function Settings({ user, update, onCheckUpdate, sync }: { user: SessionUser; update: UpdateInfo | null; onCheckUpdate: () => Promise<void>; sync: SyncState }) {
   const [busy, setBusy] = useState(false);
   const [sound, setSound] = useState(soundOn());
   return (
@@ -54,6 +55,9 @@ export function Settings({ user, update, onCheckUpdate }: { user: SessionUser; u
       <header class="top"><h1 class="title">Settings</h1></header>
       <section class="card plain">
         <div class="row"><span>Signed in as</span><strong data-testid="me">{user.username}</strong></div>
+        <div class="row"><span>Lists on this phone</span><strong data-testid="settings-sync">
+          {sync.online && !sync.pending ? 'Up to date' : sync.lastSynced ? `Synced ${timeAgo(sync.lastSynced)}` : 'Not synced yet'}
+          {sync.pending ? ` · ${sync.pending} waiting` : ''}</strong></div>
         <label class="row toggle-row"><span>Sound when ticking things off</span>
           <input type="checkbox" class="switch" checked={sound} data-testid="sound-toggle"
             onChange={(e) => { const on = (e.target as HTMLInputElement).checked; setSoundOn(on); setSound(on); }} />

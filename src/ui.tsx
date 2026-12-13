@@ -20,6 +20,11 @@ export function Icon({ name }: { name: string }) {
     down: <path d="M6 9l6 6 6-6" />,
     bell: <><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z" /><path d="M10 20.5a2 2 0 0 0 4 0" /></>,
     reset: <><path d="M4 12a8 8 0 1 0 2.4-5.7" /><path d="M4 4v4.5h4.5" /></>,
+    wave: <><path d="M8.5 12.5V6.8a1.4 1.4 0 0 1 2.8 0v4.7M11.3 11V5.4a1.4 1.4 0 0 1 2.8 0V11M14.1 11V6.6a1.4 1.4 0 0 1 2.8 0v6.9c0 3.9-2.6 6.5-6 6.5-2.4 0-3.9-1.1-5.1-3l-2.2-3.6a1.4 1.4 0 0 1 2.3-1.6l1.6 2V8.9a1.4 1.4 0 0 1 2.8 0" /><path d="M19 3.5c1 .8 1.6 1.8 1.8 3M4.5 3.8C3.6 4.6 3 5.6 2.8 6.8" /></>,
+    inbox: <><path d="M4 13.5 6.2 6a1.5 1.5 0 0 1 1.4-1h8.8a1.5 1.5 0 0 1 1.4 1L20 13.5V18a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z" /><path d="M4 13.5h4.5l1 2h5l1-2H20" /></>,
+    flag: <><path d="M6 21V4" /><path d="M6 4.5h10.5l-2 4 2 4H6" /></>,
+    send: <path d="M4.5 12 20 4.5 15.5 20l-3.2-6.3zM12.3 13.7 20 4.5" />,
+    cloud: <><path d="M7 18h10a4 4 0 0 0 .6-8A6 6 0 0 0 6 9.5 4.3 4.3 0 0 0 7 18z" /></>,
     grip: <><circle cx="9" cy="7" r="1" /><circle cx="15" cy="7" r="1" /><circle cx="9" cy="12" r="1" /><circle cx="15" cy="12" r="1" /><circle cx="9" cy="17" r="1" /><circle cx="15" cy="17" r="1" /></>,
   };
   return <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{p[name]}</svg>;
@@ -180,6 +185,29 @@ export function ReminderSheet({ title, current, onSet, onClose }: { title: strin
         <button class="btn secondary sm" type="submit" data-testid="reminder-custom-set">Set</button>
       </form>
       {current && <button class="sheet-item danger" onClick={() => onSet(null)} data-testid="reminder-remove"><Icon name="trash" />Remove reminder</button>}
+    </Sheet>
+  );
+}
+
+const QUICK_NUDGES = ['Can you grab these?', 'Have a look when you can 👀', 'I’ve done my bits!', 'Don’t forget this one 🙏'];
+
+/** Write a nudge to the other person about a list. The message is optional. */
+export function NudgeSheet({ to, list, onSend, onClose }: {
+  to: string[]; list: { name: string; icon: string; total: number; doneCount: number }; onSend: (message: string) => void; onClose: () => void;
+}) {
+  const [msg, setMsg] = useState('');
+  const left = list.total - list.doneCount;
+  return (
+    <Sheet title={`Nudge ${to.join(' and ')}`} onClose={onClose}>
+      <p class="muted small">About {list.icon || '📝'} <b>{list.name}</b> · {left ? `${left} left to do` : 'all done'}. Their phone shows a notification; the message is in their Inbox.</p>
+      <div class="chips">
+        {QUICK_NUDGES.map((q) => <button type="button" key={q} class={`chip ${msg === q ? 'on' : ''}`} onClick={() => setMsg(q)} data-testid="nudge-quick">{q}</button>)}
+      </div>
+      <form onSubmit={(e) => { e.preventDefault(); onSend(msg); }}>
+        <textarea class="sheet-input" rows={3} maxLength={300} placeholder="Add a message (optional)" value={msg} data-testid="nudge-text"
+          onInput={(e) => setMsg((e.target as HTMLTextAreaElement).value)} />
+        <button class="btn primary" type="submit" data-testid="nudge-send"><Icon name="send" />Send nudge</button>
+      </form>
     </Sheet>
   );
 }

@@ -29,7 +29,9 @@ async function signUp(p: Page, user: string) {
 }
 
 /** Horizontal drag with the mouse (pointer events), like a finger swipe. */
+const centre = async (row: Locator) => { await row.evaluate((el) => el.scrollIntoView({ block: 'center' })); await row.page().waitForTimeout(100); };
 async function swipe(p: Page, row: Locator, dx: number) {
+  await centre(row);
   const b = (await row.boundingBox())!;
   const y = b.y + b.height / 2, x = b.x + b.width / 2;
   await p.mouse.move(x, y);
@@ -40,6 +42,7 @@ async function swipe(p: Page, row: Locator, dx: number) {
 
 /** Press and hold, then drag vertically to the target row's position. */
 async function longPressDrag(p: Page, row: Locator, target: Locator) {
+  await centre(row);
   const a = (await row.boundingBox())!, t = (await target.boundingBox())!;
   const x = a.x + 30, y = a.y + a.height / 2, ty = t.y + t.height / 2 + (t.y > a.y ? 6 : -6);
   await p.mouse.move(x, y);
@@ -51,6 +54,7 @@ async function longPressDrag(p: Page, row: Locator, target: Locator) {
 
 /** Press and hold, then drag onto the bin (the + button turns into it). */
 async function dragToBin(p: Page, row: Locator) {
+  await centre(row);
   const a = (await row.boundingBox())!;
   const x = a.x + 40, y = a.y + a.height / 2;
   await p.mouse.move(x, y);
@@ -222,8 +226,9 @@ test('swipe, reorder, undo, untick all, activity and reminders across two phones
   await expect(card(pete, 'Packing')).toContainText('All done');
 
   // ── Activity: Pete sees what Sam did, with a badge until he looks ──
-  await expect(pete.getByTestId('badge-clock')).toBeVisible();
-  await pete.getByTestId('nav-clock').click();
+  await expect(pete.getByTestId('badge-inbox')).toBeVisible();
+  await pete.getByTestId('nav-inbox').click();
+  await pete.getByTestId('inbox-activity').click();
   const feed = pete.getByTestId('activity');
   await expect(feed).toContainText(`${SAM} ticked “Sun cream”`);
   await expect(feed).toContainText(`${SAM} deleted 2 items`);
@@ -232,7 +237,7 @@ test('swipe, reorder, undo, untick all, activity and reminders across two phones
   await expect(feed).toContainText('You deleted the list');
   await expect(feed).toContainText('You brought back the list');
   await shot(pete, '23-activity');
-  await expect(pete.getByTestId('badge-clock')).toHaveCount(0);
+  await expect(pete.getByTestId('badge-inbox')).toHaveCount(0);
   // tapping an entry opens that list
   await feed.getByTestId('activity-entry').filter({ hasText: 'Sun cream' }).first().click();
   await expect(pete.getByTestId('list-title')).toHaveText('Packing');

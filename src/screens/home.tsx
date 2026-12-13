@@ -3,16 +3,19 @@ import { backend, type Ctx, type Space, type SyncState, type TaskList } from '..
 import { GestureList } from '../gestures';
 import { Icon, Num, Progress, Ring } from '../ui';
 import { gradientOf, timeAgo, whenLabel } from '../util';
+import type { Seen } from '../seen';
 
 export function SyncPill({ sync }: { sync: SyncState }) {
+  const synced = sync.lastSynced ? `synced ${timeAgo(sync.lastSynced)}` : 'not synced yet';
   const [cls, label] = !sync.online
-    ? ['off', sync.pending ? `Offline · ${sync.pending} waiting` : 'Offline']
+    ? ['off', sync.pending ? `Offline · ${sync.pending} waiting` : `Offline · ${synced}`]
     : sync.pending ? ['busy', 'Syncing…'] : ['', 'Live'];
-  return <span class={`pill live ${cls}`} data-testid="live" title="Live means everything you’ve changed has reached the other phone"><i />{label}</span>;
+  return <span class={`pill live ${cls}`} data-testid="live"
+    title={sync.online ? 'Live means everything you’ve changed has reached the other phone' : `Showing the copy on this phone, ${synced}. Changes are saved and sent when you’re back online.`}><i />{label}</span>;
 }
 
-export function Home({ ctx, lists, space, sync, onOpen, onNew, onBin }: {
-  ctx: Ctx; lists: TaskList[] | null; space: Space | null; sync: SyncState; onOpen: (id: string) => void; onNew: () => void;
+export function Home({ ctx, lists, space, sync, seen, onOpen, onNew, onBin }: {
+  ctx: Ctx; lists: TaskList[] | null; space: Space | null; sync: SyncState; seen: Seen | null; onOpen: (id: string) => void; onNew: () => void;
   onBin: (list: TaskList) => void;
 }) {
   const open = lists?.reduce((n, l) => n + (l.total - l.doneCount), 0) ?? 0;
@@ -47,7 +50,8 @@ export function Home({ ctx, lists, space, sync, onOpen, onNew, onBin }: {
         <>
           <GestureList items={lists} class="lists" testId="lists"
             onMove={(l, order) => backend.reorderList(ctx, l.id, order)} onBin={onBin}
-            render={(l) => <ListCard list={l} onOpen={() => onOpen(l.id)} />} />
+            render={(l) => <ListCard list={l} onOpen={() => onOpen(l.id)}
+              changed={!!seen && l.updatedBy !== ctx.user.username && !!l.updatedBy && l.updatedAt > (seen[l.id] ?? 0)} />} />
           <p class="muted small center-text hint-line">Hold a list to move it, or drag it onto the bin</p>
         </>
       )}
@@ -55,21 +59,22 @@ export function Home({ ctx, lists, space, sync, onOpen, onNew, onBin }: {
   );
 }
 
-function ListCard({ list, onOpen }: { list: TaskList; onOpen: () => void }) {
+function ListCard({ list, onOpen, changed }: { list: TaskList; onOpen: () => void; changed: boolean }) {
   const finished = list.total > 0 && list.doneCount >= list.total;
   const due = list.remindAt && list.remindAt > Date.now() - 3600e3 ? list.remindAt : null;
   return (
     <button class={`card list-card grad-${gradientOf(list.color)} ${finished ? 'finished' : ''}`} onClick={onOpen}
-      data-testid="list-card" data-name={list.name}>
+      data-testid="list-card" data-name={list.name} data-changed={changed ? '1' : undefined}>
       <span class="icon-tile" aria-hidden="true" data-testid="list-icon">{list.icon || '📝'}</span>
       <div class="lc-text">
         <h2>{list.name}</h2>
         <p class="lc-meta">
           {finished ? <b>All done</b> : list.total === 0 ? 'Empty' : <span role="img" aria-label={`${list.doneCount} of ${list.total} done`}>{list.doneCount} of {list.total}</span>}
-          {list.updatedBy ? ` · ${list.updatedBy} · ${timeAgo(list.updatedAt)}` : ''}
+          {list.updatedBy ? <span class={changed ? 'fresh-meta' : ''}> · {list.updatedBy} · {timeAgo(list.updatedAt)}</span> : ''}
         </p>
         {due && <p class="lc-meta remind-line" data-testid="list-reminder"><Icon name="bell" />{whenLabel(due)}</p>}
       </div>
+      {changed && <i class="new-dot" aria-label="changed since you last looked" data-testid="changed-dot" />}
       <Ring value={list.total ? list.doneCount / list.total : 0} size={40} />
     </button>
   );

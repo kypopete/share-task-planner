@@ -108,3 +108,40 @@ test('reminders: members set and clear them; outsiders cannot', async () => {
   await assertFails(deleteDoc(doc(as('eve'), 'spaces/s1/reminders/i1')));
   await assertSucceeds(deleteDoc(doc(as('pete'), 'spaces/s1/reminders/i1')));
 });
+
+async function withSam() {
+  await makeSpace();
+  await assertSucceeds(updateDoc(doc(as('sam'), 'spaces/s1'), { members: arrayUnion('sam'), 'memberNames.sam': 'sam', joinCode: 'ABC234' }));
+}
+
+test('nudges: sent as yourself, only the read list changes, outsiders see nothing', async () => {
+  await withSam();
+  const n = { from: 'pete', fromUid: 'pete', listId: 'l1', listName: 'Groceries', left: 2, message: 'Grab milk?', at: serverTimestamp(), readBy: ['pete'], pushed: false };
+  await assertSucceeds(setDoc(doc(as('pete'), 'spaces/s1/nudges/n1'), n));
+  await assertFails(setDoc(doc(as('pete'), 'spaces/s1/nudges/n2'), { ...n, from: 'sam', fromUid: 'sam' }));
+  await assertFails(setDoc(doc(as('pete'), 'spaces/s1/nudges/n3'), { ...n, pushed: true }));
+  await assertFails(setDoc(doc(as('pete'), 'spaces/s1/nudges/n4'), { ...n, message: 'x'.repeat(301) }));
+  await assertFails(setDoc(doc(as('eve'), 'spaces/s1/nudges/n5'), { ...n, from: 'eve', fromUid: 'eve', readBy: ['eve'] }));
+  await assertFails(getDoc(doc(as('eve'), 'spaces/s1/nudges/n1')));
+  await assertSucceeds(getDoc(doc(as('sam'), 'spaces/s1/nudges/n1')));
+  await assertSucceeds(updateDoc(doc(as('sam'), 'spaces/s1/nudges/n1'), { readBy: arrayUnion('sam') }));
+  await assertFails(updateDoc(doc(as('sam'), 'spaces/s1/nudges/n1'), { message: 'edited' }));
+  await assertFails(updateDoc(doc(as('sam'), 'spaces/s1/nudges/n1'), { pushed: true }));
+  await assertFails(updateDoc(doc(as('sam'), 'spaces/s1/nudges/n1'), { readBy: [] }));
+});
+
+test('devices: register your own push token; nobody can read tokens', async () => {
+  await withSam();
+  await assertSucceeds(setDoc(doc(as('sam'), 'spaces/s1/devices/tok1'), { uid: 'sam', updatedAt: serverTimestamp() }));
+  await assertFails(setDoc(doc(as('sam'), 'spaces/s1/devices/tok2'), { uid: 'pete', updatedAt: serverTimestamp() }));
+  await assertFails(getDoc(doc(as('pete'), 'spaces/s1/devices/tok1')));
+  await assertFails(setDoc(doc(as('eve'), 'spaces/s1/devices/tok3'), { uid: 'eve', updatedAt: serverTimestamp() }));
+});
+
+test('items: priority must be high, normal or low', async () => {
+  await makeSpace();
+  const pete = as('pete');
+  await assertSucceeds(updateDoc(doc(pete, 'spaces/s1/lists/l1/items/i1'), { priority: 'high' }));
+  await assertSucceeds(updateDoc(doc(pete, 'spaces/s1/lists/l1/items/i1'), { priority: 'low' }));
+  await assertFails(updateDoc(doc(pete, 'spaces/s1/lists/l1/items/i1'), { priority: 'urgent!!' }));
+});

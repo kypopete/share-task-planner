@@ -23,7 +23,9 @@ import {
   doc,
   collection,
   getDoc,
+  getDocs,
   setDoc,
+  where,
   onSnapshot,
   writeBatch,
   serverTimestamp,
@@ -52,7 +54,10 @@ import {
   type Ctx,
   type ListRef,
   type Reminder,
+  type Nudge,
+  asPriority,
 } from './types';
+import { NUDGE_URL } from '../push-config';
 
 const EMAIL_DOMAIN = 'users.share-task-planner.app';
 
@@ -85,6 +90,16 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
   const listDoc = (spaceId: string, listId: string) => doc(db, 'spaces', spaceId, 'lists', listId);
   const itemsCol = (spaceId: string, listId: string) => collection(db, 'spaces', spaceId, 'lists', listId, 'items');
   const touch = (user: SessionUser) => ({ updatedAt: serverTimestamp(), updatedBy: user.username });
+
+  // "Last synced": the last moment this phone's copy was known to match the server — a snapshot
+  // straight from the server, all queued writes confirmed, or the moment the connection dropped.
+  const SYNC_KEY = 'last-synced';
+  let lastSynced: number | null = Number(localStorage.getItem(SYNC_KEY)) || null;
+  let heardServer = false;
+  const markSynced = () => { lastSynced = Date.now(); localStorage.setItem(SYNC_KEY, String(lastSynced)); };
+  const noteServer = (snap: { metadata?: { fromCache: boolean } }) => {
+    if (snap.metadata && !snap.metadata.fromCache) { heardServer = true; markSynced(); }
+  };
   /**
    * onSnapshot that keeps retrying after an error. A listener can be refused if it starts a moment
    * before the write that grants access (creating/joining a space) reaches the server, and
@@ -97,7 +112,7 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
     let delay = 500;
     const start = () => {
       unsub = onSnapshot(target as never, { includeMetadataChanges } as never,
-        (snap: unknown) => { delay = 500; next(snap as T); },
+        (snap: unknown) => { delay = 500; noteServer(snap as { metadata: { fromCache: boolean } }); next(snap as T); },
         () => { if (!stopped) { timer = setTimeout(start, delay); delay = Math.min(delay * 2, 15000); } });
     };
     start();
@@ -139,6 +154,7 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
     pending++; emitSync();
     b.commit()
       .catch((e) => window.dispatchEvent(new CustomEvent('backend-error', { detail: e })))
+      .then(() => { if (pending === 1) markSynced(); })
       .finally(() => { pending--; emitSync(); });
   };
   /** Activity + reminder docs: a separate batch whose failure is ignored, so the core list
@@ -161,13 +177,43 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
   const ts = (ms: number | null) => (ms == null ? null : Timestamp.fromMillis(ms));
   const itemData = (i: Item) => ({
     text: i.text, done: i.done, doneBy: i.doneBy, doneAt: ts(i.doneAt), createdBy: i.createdBy,
-    createdAt: ts(i.createdAt), order: i.order, remindAt: ts(i.remindAt),
+    createdAt: ts(i.createdAt), order: i.order, remindAt: ts(i.remindAt), priority: i.priority,
+    updatedAt: ts(i.updatedAt), updatedBy: i.updatedBy,
   });
   const toItem = (id: string, x: Record<string, unknown>): Item => ({
     id, text: x.text as string, done: !!x.done, doneBy: (x.doneBy as string) ?? null, doneAt: x.doneAt ? toMs(x.doneAt) : null,
     createdBy: x.createdBy as string, createdAt: toMs(x.createdAt), order: (x.order as number) ?? 0,
-    remindAt: x.remindAt ? toMs(x.remindAt) : null,
+    remindAt: x.remindAt ? toMs(x.remindAt) : null, priority: asPriority(x.priority),
+    updatedAt: toMs(x.updatedAt ?? x.doneAt ?? x.createdAt), updatedBy: (x.updatedBy as string) ?? (x.doneBy as string) ?? (x.createdBy as string),
   });
+
+  // Nudges are pushed to the other phones by a tiny Cloudflare Worker (it holds the key that can
+  // send notifications). If the call fails — say we're offline — it's retried when back online.
+  let pushSpace = '';
+  async function push(spaceId: string, nudgeId: string) {
+    if (!NUDGE_URL || useEmulator) return;
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return;
+      const r = await fetch(NUDGE_URL, {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ spaceId, nudgeId }),
+      });
+      if (!r.ok) console.warn('[nudge] push failed', r.status, await r.text());
+    } catch (e) {
+      console.warn('[nudge] push not sent yet', e);
+    }
+  }
+  /** Push any of my nudges from the last day that haven't gone out (the worker marks them pushed). */
+  function retryPushes() {
+    const uid = auth.currentUser?.uid;
+    if (!uid || !pushSpace || !NUDGE_URL) return;
+    const since = Timestamp.fromMillis(Date.now() - 86400e3);
+    // a short wait lets queued nudge writes reach the server first
+    setTimeout(() => getDocs(query(collection(db, 'spaces', pushSpace, 'nudges'), where('fromUid', '==', uid), where('pushed', '==', false)))
+      .then((s) => s.docs.filter((d) => toMs(d.data().at) > since.toMillis()).forEach((d) => push(pushSpace, d.id)))
+      .catch(() => {}), 3000);
+  }
 
   function restoreReminders(c: Ctx, list: ListRef, items: Item[]) {
     const future = items.filter((i) => i.remindAt && i.remindAt > Date.now() && !i.done);
@@ -251,15 +297,18 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
     },
 
     onSyncState(cb) {
-      const fire = () => cb({ online: navigator.onLine, pending });
+      const fire = () => cb({ online: navigator.onLine, pending, lastSynced });
+      // Going offline: if nothing was waiting, the copy on this phone was current until now.
+      const offline = () => { if (heardServer && pending === 0) markSynced(); fire(); };
+      const online = () => { retryPushes(); fire(); };
       syncListeners.add(fire);
-      window.addEventListener('online', fire);
-      window.addEventListener('offline', fire);
+      window.addEventListener('online', online);
+      window.addEventListener('offline', offline);
       fire();
       return () => {
         syncListeners.delete(fire);
-        window.removeEventListener('online', fire);
-        window.removeEventListener('offline', fire);
+        window.removeEventListener('online', online);
+        window.removeEventListener('offline', offline);
       };
     },
 
@@ -402,10 +451,11 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
       });
     },
 
-    addItem(c, list, text) {
+    addItem(c, list, text, priority = 'normal') {
       write((b) => {
         b.set(doc(itemsCol(c.spaceId, list.id)), {
           text: text.trim(), done: false, doneBy: null, doneAt: null, createdBy: c.user.username, createdAt: serverTimestamp(), order: Date.now(), remindAt: null,
+          priority, ...touch(c.user),
         });
         b.update(listDoc(c.spaceId, list.id), { total: increment(1), ...touch(c.user) });
       });
@@ -414,7 +464,7 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
 
     editItem(c, list, item, text) {
       write((b) => {
-        b.update(doc(itemsCol(c.spaceId, list.id), item.id), { text: text.trim() });
+        b.update(doc(itemsCol(c.spaceId, list.id), item.id), { text: text.trim(), ...touch(c.user) });
         b.update(listDoc(c.spaceId, list.id), touch(c.user));
       });
       if (item.remindAt) sideCommit((sb) => sb.update(reminderDoc(c.spaceId, item.id), { text: text.trim() }));
@@ -425,8 +475,8 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
       if (item.done === done) return;
       write((b) => {
         b.update(doc(itemsCol(c.spaceId, list.id), item.id), done
-          ? { done: true, doneBy: c.user.username, doneAt: serverTimestamp(), remindAt: null }
-          : { done: false, doneBy: null, doneAt: null });
+          ? { done: true, doneBy: c.user.username, doneAt: serverTimestamp(), remindAt: null, ...touch(c.user) }
+          : { done: false, doneBy: null, doneAt: null, ...touch(c.user) });
         b.update(listDoc(c.spaceId, list.id), { doneCount: increment(done ? 1 : -1), ...touch(c.user) });
       });
       if (done && item.remindAt) sideCommit((sb) => putReminder(sb, c, item.id, list, '', null));
@@ -461,10 +511,19 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
       const done = items.filter((i) => i.done);
       if (!done.length) return;
       write((b) => {
-        done.forEach((i) => b.update(doc(itemsCol(c.spaceId, list.id), i.id), { done: false, doneBy: null, doneAt: null }));
+        done.forEach((i) => b.update(doc(itemsCol(c.spaceId, list.id), i.id), { done: false, doneBy: null, doneAt: null, ...touch(c.user) }));
         b.update(listDoc(c.spaceId, list.id), { doneCount: increment(-done.length), ...touch(c.user) });
       });
       log(c, list, 'unchecked_all', String(done.length));
+    },
+
+    setPriority(c, list, item, priority, order) {
+      if (item.priority === priority) return;
+      write((b) => {
+        b.update(doc(itemsCol(c.spaceId, list.id), item.id), { priority, ...(order != null ? { order } : {}), ...touch(c.user) });
+        b.update(listDoc(c.spaceId, list.id), touch(c.user));
+      });
+      log(c, list, 'priority_set', `${priority}:${item.text}`);
     },
 
     reorderItem(c, listId, itemId, order) {
@@ -494,6 +553,43 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
           return { id: d.id, type: x.type, by: x.by, at: toMs(x.at), listId: x.listId, listName: x.listName, text: x.text ?? '' } satisfies Activity;
         }));
       });
+    },
+
+    sendNudge(c, list, message) {
+      const ref = doc(collection(db, 'spaces', c.spaceId, 'nudges'));
+      write((b) => {
+        b.set(ref, {
+          from: c.user.username, fromUid: c.user.uid, listId: list.id, listName: list.name, left: Math.max(0, list.total - list.doneCount),
+          message: message.trim().slice(0, 300), at: serverTimestamp(), readBy: [c.user.uid], pushed: false,
+        });
+      });
+      log(c, list, 'nudged', message.trim());
+      push(c.spaceId, ref.id);
+      return ref.id;
+    },
+
+    onNudges(spaceId, cb) {
+      pushSpace = spaceId;
+      retryPushes();
+      return listen<QuerySnapshot>(query(collection(db, 'spaces', spaceId, 'nudges'), orderBy('at', 'desc'), limit(50)), (s) => {
+        cb(s.docs.map((d) => {
+          const x = d.data({ serverTimestamps: 'estimate' });
+          return {
+            id: d.id, from: x.from, fromUid: x.fromUid, listId: x.listId, listName: x.listName, left: x.left ?? 0,
+            message: x.message ?? '', at: toMs(x.at), readBy: x.readBy ?? [],
+          } satisfies Nudge;
+        }));
+      });
+    },
+
+    markNudgeRead(c, nudgeId) {
+      write((b) => {
+        b.update(doc(db, 'spaces', c.spaceId, 'nudges', nudgeId), { readBy: arrayUnion(c.user.uid) });
+      });
+    },
+
+    registerPushToken(c, token) {
+      sideCommit((b) => b.set(doc(db, 'spaces', c.spaceId, 'devices', token), { uid: c.user.uid, updatedAt: serverTimestamp() }));
     },
 
     onReminders(spaceId, cb) {

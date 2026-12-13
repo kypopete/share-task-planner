@@ -29,6 +29,8 @@ jobs:
         with: { distribution: temurin, java-version: 21 }
       - run: npm ci
       - run: npx tsc -p .
+      - name: Nudge push worker tests
+        run: node --test tests/worker/nudge.test.mjs
       - name: Cache Playwright's Chromium
         uses: actions/cache@v4
         with: { path: ~/.cache/ms-playwright, key: "pw-${{ runner.os }}-${{ hashFiles('package-lock.json') }}" }
@@ -126,8 +128,39 @@ jobs:
             test-results/android/
             emulators.log
 
+  nudge-worker:
+    name: Deploy nudge push worker (Cloudflare)
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs: { url: "${{ steps.deploy.outputs.url }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: node --test tests/worker/nudge.test.mjs
+      - name: Deploy
+        id: deploy
+        continue-on-error: true # a failed deploy only means no push for this build, never no release
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        working-directory: worker
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "::warning::Nudges won't be pushed while the app is closed until the CLOUDFLARE_API_TOKEN and FIREBASE_SERVICE_ACCOUNT secrets are set (they still show in the in-app inbox)."
+            exit 0
+          fi
+          npx -y wrangler@4 deploy 2>&1 | tee deploy.log
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" | npx -y wrangler@4 secret put FIREBASE_SERVICE_ACCOUNT
+          url=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' deploy.log | head -1)
+          echo "Worker: $url"
+          curl -fsS "$url" && echo
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
   build-release:
     name: Build signed APK (in parallel with the tests)
+    needs: [nudge-worker]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs: { ok: "${{ steps.cfg.outputs.ok }}" }
@@ -162,12 +195,16 @@ jobs:
           VITE_VERSION_CODE: ${{ github.run_number }}
           VITE_APP_VERSION: 1.0.${{ github.run_number }}
           VITE_GITHUB_REPO: ${{ github.repository }}
+          VITE_NUDGE_URL: ${{ needs.nudge-worker.outputs.url }}
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: planner
         run: |
           npm ci
+          # push notifications need google-services.json (Firebase Android app) and the worker
+          if [ -f android/app/google-services.json ] && [ -n "$VITE_NUDGE_URL" ]; then export VITE_PUSH=1; echo "Push on: $VITE_NUDGE_URL"
+          else echo "::warning::Push for nudges is off in this build (needs android/app/google-services.json and the nudge worker)."; fi
           npx vite build
           npx cap sync android
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
@@ -189,6 +226,16 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/download-artifact@v4
         with: { name: release-apk }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Publish Firestore rules (before the app that needs them)
+        env: { FIREBASE_SERVICE_ACCOUNT: "${{ secrets.FIREBASE_SERVICE_ACCOUNT }}" }
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then echo "::warning::Set FIREBASE_SERVICE_ACCOUNT to publish firestore.rules automatically (or paste them into the Firebase console)."; exit 0; fi
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/sa.json"
+          GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json" npx -y $FIREBASE_TOOLS deploy --only firestore:rules --project share-task-planner --non-interactive \
+            || echo "::warning::Couldn't publish the rules automatically: paste firestore.rules into Firebase console → Firestore → Rules."
+          rm -f "$RUNNER_TEMP/sa.json"
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

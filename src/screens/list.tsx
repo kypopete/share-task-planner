@@ -1,7 +1,10 @@
-// One list: add, edit, tick (tap or swipe right), delete (swipe left, with undo),
-// reorder (press and hold), reminders, uncheck all, clear completed.
+// One list: add, edit, tick (tap or swipe right), delete (swipe left, with undo), priority panels
+// (drag between High / Normal / Low), reorder (press and hold), reminders, nudge, uncheck all,
+// clear completed, and "since you last looked" for the other person's changes.
+import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { backend, type Ctx, type Item, type Space, type TaskList } from '../backend';
+import { backend, PRIORITIES, type Activity, type Ctx, type Item, type Priority, type Space, type SyncState, type TaskList } from '../backend';
+import { describe } from './inbox';
 import { GestureList } from '../gestures';
 import { ensureNotifyPermission } from '../reminders';
 import { Icon, ListSheet, Num, Progress, ReminderSheet, Ring, Sheet } from '../ui';
@@ -10,12 +13,23 @@ import { buzz, gradientOf, timeAgo, whenLabel } from '../util';
 
 export type OfferUndo = (message: string, undo: () => void) => void;
 
-export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, offerUndo }: {
-  ctx: Ctx; list: TaskList; space: Space | null; addInputRef: { current: HTMLInputElement | null };
-  onBack: () => void; onToast: (m: string) => void; offerUndo: OfferUndo;
+export const PRIORITY_LABEL: Record<Priority, string> = { high: 'High priority', normal: 'Normal', low: 'Low priority' };
+interface Head { id: string; order: number; head: Priority; count: number }
+type Row = Item | Head;
+const isHead = (r: Row): r is Head => 'head' in r;
+
+export function ListDetail({ ctx, list, space, addInputRef, sync, activity, seenAt, onSeen, onBack, onToast, offerUndo, onNudge }: {
+  ctx: Ctx; list: TaskList; space: Space | null; addInputRef: { current: HTMLInputElement | null }; sync: SyncState;
+  activity: Activity[] | null; seenAt: number; onSeen: () => void;
+  onBack: () => void; onToast: (m: string) => void; offerUndo: OfferUndo; onNudge: () => void;
 }) {
   const [items, setItems] = useState<Item[] | null>(null);
   const [text, setText] = useState('');
+  const [prio, setPrio] = useState<Priority>('normal');
+  // "Since you last looked" compares against the moment you last left this list (kept fixed while it's open).
+  const [since] = useState(seenAt);
+  useEffect(() => () => onSeen(), []);
+  const me = ctx.user.username;
   const [menu, setMenu] = useState<null | 'menu' | 'edit' | 'delete'>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [reminderFor, setReminderFor] = useState<Item | 'list' | null>(null);
@@ -69,16 +83,31 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
   const add = (e: Event) => {
     e.preventDefault();
     if (!text.trim()) return;
-    backend.addItem(ctx, list, text);
+    backend.addItem(ctx, list, text, prio);
     setText('');
+    setPrio('normal');
   };
+  const freshness = (it: Item): 'new' | 'changed' | null =>
+    !since || it.updatedBy === me || it.updatedAt <= since ? null : it.createdAt > since && it.createdBy !== me ? 'new' : 'changed';
   const row = (it: Item) => (
-    <ItemRow item={it} completing={completing.has(it.id)} editing={editing === it.id} onEdit={() => setEditing(it.id)} onEndEdit={() => setEditing(null)}
+    <ItemRow item={it} fresh={freshness(it)} completing={completing.has(it.id)} editing={editing === it.id} onEdit={() => setEditing(it.id)} onEndEdit={() => setEditing(null)}
       onToggle={() => toggle(it)} onSave={(t) => backend.editItem(ctx, list, it, t)}
       onDelete={() => deleteOne(it)} onReminder={() => setReminderFor(it)} />
   );
   const deleteOne = (it: Item) => remove([it], `Deleted “${it.text}”`);
-  const rowProps = (it: Item) => ({ 'data-testid': 'item', 'data-text': it.text, 'data-id': it.id });
+  const rowProps = (it: Item) => ({ 'data-testid': 'item', 'data-text': it.text, 'data-id': it.id, 'data-priority': it.priority });
+  // To-do items in three panels, High at the top; drag a task within or between them.
+  const sections: Row[] = PRIORITIES.flatMap((p) => {
+    const its = todo.filter((i) => i.priority === p);
+    return [{ id: `head-${p}`, order: 0, head: p, count: its.length } as Row, ...its];
+  });
+  const moveRow = (r: Row, order: number, section?: string) => {
+    if (isHead(r)) return;
+    const p = (section as Priority | undefined) ?? r.priority;
+    if (p !== r.priority) backend.setPriority(ctx, list, r, p, order);
+    else backend.reorderItem(ctx, list.id, r.id, order);
+  };
+  const changes = useMemo(() => (since ? (activity ?? []).filter((a) => a.listId === list.id && a.by !== me && a.at > since && a.type !== 'nudged') : []), [activity, since]);
   const setReminder = async (at: number | null) => {
     const target = reminderFor;
     setReminderFor(null);
@@ -96,6 +125,7 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
       <header class="top detail-top">
         <button class="icon-btn" aria-label="Back" onClick={onBack} data-testid="back"><Icon name="back" /></button>
         <h1 class="title sm" data-testid="list-title">{list.name}</h1>
+        <button class="icon-btn" aria-label="Nudge about this list" onClick={onNudge} data-testid="nudge-btn"><Icon name="wave" /></button>
         <button class="icon-btn" aria-label="List options" onClick={() => setMenu('menu')} data-testid="list-menu"><Icon name="dots" /></button>
       </header>
       <section class={`card summary grad-${gradientOf(list.color)}`}>
@@ -111,15 +141,33 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
         <Ring value={total ? doneN / total : 0} />
       </section>
 
+      {!sync.online && (
+        <p class="offline-line" data-testid="offline-line"><Icon name="cloud" />
+          Offline · this phone’s copy{sync.lastSynced ? `, synced ${timeAgo(sync.lastSynced)}` : ''}. Changes send when you reconnect.</p>
+      )}
+      {changes.length > 0 && <Changes changes={changes} />}
+
       <form class="add-row" onSubmit={add}>
         <input ref={addInputRef} data-testid="add-input" placeholder="Add an item…" value={text} enterKeyHint="done"
           onInput={(e) => setText((e.target as HTMLInputElement).value)} />
         <button class="add-btn" type="submit" aria-label="Add" disabled={!text.trim()} data-testid="add-btn"><Icon name="plus" /></button>
       </form>
+      <div class="prio-pick" role="radiogroup" aria-label="Priority for the new item">
+        {PRIORITIES.map((p) => (
+          <button type="button" key={p} role="radio" aria-checked={prio === p} class={`prio-opt prio-${p} ${prio === p ? 'on' : ''}`}
+            onClick={() => setPrio(p)} data-testid={`prio-${p}`}><i />{p === 'normal' ? 'Normal' : p === 'high' ? 'High' : 'Low'}</button>
+        ))}
+      </div>
 
-      <GestureList items={todo} class="items" testId="todo" render={row}
-        rowProps={rowProps} onMove={(it, order) => backend.reorderItem(ctx, list.id, it.id, order)} onBin={deleteOne}
-        swipeRight={{ label: <><Icon name="check" />Tick</>, run: toggle }} swipeLeft={swipeLeft} />
+      <GestureList<Row> items={sections} class="items" testId="todo"
+        section={(r) => (isHead(r) ? r.head : null)}
+        render={(r) => (isHead(r) ? (
+          <div class={`section-label prio-${r.head}`}><i />{PRIORITY_LABEL[r.head]}<span class="muted">{r.count || 'drag tasks here'}</span></div>
+        ) : row(r))}
+        rowProps={(r) => (isHead(r) ? { 'data-testid': `section-${r.head}` } : rowProps(r))}
+        onMove={moveRow} onBin={(r) => { if (!isHead(r)) deleteOne(r); }}
+        swipeRight={{ label: <><Icon name="check" />Tick</>, run: (r) => { if (!isHead(r)) toggle(r); } }}
+        swipeLeft={{ ...swipeLeft, run: (r) => { if (!isHead(r)) deleteOne(r); } }} />
       {items && todo.length === 0 && <p class="muted small center-text">{done.length ? 'Everything’s ticked off 🎉' : 'Add the first item above.'}</p>}
       {items && items.length > 0 && items.length < 4 && (
         <p class="muted small center-text hint-line">Swipe right to tick, left to delete · hold to move or bin</p>
@@ -177,13 +225,48 @@ export function ListDetail({ ctx, list, space, addInputRef, onBack, onToast, off
   );
 }
 
-function ItemRow({ item, completing, editing, onEdit, onEndEdit, onToggle, onSave, onDelete, onReminder }: {
-  item: Item; completing: boolean; editing: boolean; onEdit: () => void; onEndEdit: () => void; onToggle: () => void;
+const CHANGE_ORDER = ['added', 'ticked', 'unticked', 'removed', 'brought back', 'changed'];
+/** "Since you last looked: Sam added 3, ticked 2" — tap to see each change. */
+function Changes({ changes }: { changes: Activity[] }) {
+  const [open, setOpen] = useState(false);
+  const [hidden, setHidden] = useState(false);
+  if (hidden) return null;
+  const byPerson = new Map<string, Record<string, number>>();
+  for (const a of changes) {
+    const c = byPerson.get(a.by) ?? {};
+    const n = /^\d+$/.test(a.text) ? Number(a.text) : 1;
+    const k = a.type === 'item_added' ? 'added' : a.type === 'item_done' ? 'ticked' : a.type === 'item_undone' || a.type === 'unchecked_all' ? 'unticked'
+      : a.type === 'items_deleted' ? 'removed' : a.type === 'items_restored' ? 'brought back' : 'changed';
+    c[k] = (c[k] ?? 0) + (k === 'added' || k === 'ticked' || k === 'changed' ? 1 : n);
+    byPerson.set(a.by, c);
+  }
+  const summary: ComponentChildren[] = [...byPerson].map(([who, c]) => (
+    <span key={who}><b>{who}</b> {CHANGE_ORDER.filter((k) => c[k]).map((k) => `${k} ${c[k]}`).join(', ')}</span>
+  ));
+  return (
+    <section class="changes" data-testid="changes">
+      <button class="changes-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span class="changes-title">Since you last looked</span>
+        <span class="changes-sum" data-testid="changes-summary">{summary}</span>
+        <Icon name={open ? 'up' : 'down'} />
+      </button>
+      {open && (
+        <ul class="changes-list">
+          {changes.slice(0, 25).map((a) => <li key={a.id}><b>{a.by}</b> {describe(a)} <small class="muted">{timeAgo(a.at)}</small></li>)}
+        </ul>
+      )}
+      <button class="changes-x" aria-label="Dismiss" onClick={() => setHidden(true)}>×</button>
+    </section>
+  );
+}
+
+function ItemRow({ item, fresh, completing, editing, onEdit, onEndEdit, onToggle, onSave, onDelete, onReminder }: {
+  item: Item; fresh: 'new' | 'changed' | null; completing: boolean; editing: boolean; onEdit: () => void; onEndEdit: () => void; onToggle: () => void;
   onSave: (t: string) => void; onDelete: () => void; onReminder: () => void;
 }) {
   const due = item.remindAt && !item.done ? item.remindAt : null;
   return (
-    <div class={`item ${item.done ? 'is-done' : ''} ${completing ? 'completing' : ''}`}>
+    <div class={`item ${item.done ? 'is-done' : ''} ${completing ? 'completing' : ''} ${fresh ? 'fresh' : ''}`}>
       <button class="check" role="checkbox" aria-checked={item.done || completing} aria-label={item.done ? `Untick ${item.text}` : `Tick ${item.text}`} onClick={onToggle} data-testid="check">
         {(item.done || completing) && <svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7" /></svg>}
       </button>
@@ -193,7 +276,7 @@ function ItemRow({ item, completing, editing, onEdit, onEndEdit, onToggle, onSav
       ) : (
         <>
           <button class="item-text" onClick={onEdit} data-testid="item-text">
-            <span>{item.text}</span>
+            <span>{item.text}{fresh && <em class={`fresh-tag ${fresh}`} data-testid="fresh-tag">{fresh}</em>}</span>
             {item.done && item.doneBy && <small>✓ {item.doneBy}</small>}
             {due && <small class={`remind ${due < Date.now() ? 'past' : ''}`} data-testid="reminder-chip"><Icon name="bell" />{whenLabel(due)}</small>}
           </button>

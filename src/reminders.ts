@@ -41,6 +41,7 @@ export async function syncReminders(reminders: Reminder[]) {
         // Inexact alarm: the default (exact) makes Android open "Alarms & reminders" settings
         // and wait for the user on every sync. A to-do nudge can be a few minutes late.
         isExactNotification: false,
+        smallIcon: 'ic_stat_planner',
         extra: { listId: r.listId },
       })),
     });
@@ -50,12 +51,25 @@ export async function syncReminders(reminders: Reminder[]) {
   }
 }
 
-/** Tapping a reminder opens its list. */
-export function onReminderTapped(open: (listId: string) => void): () => void {
+/** Tapping a reminder (or a nudge shown by this phone) passes its extras: listId, nudgeId. */
+export function onNotificationTapped(open: (extra: { listId?: string; nudgeId?: string }) => void): () => void {
   if (!native) return () => {};
-  const h = LocalNotifications.addListener('localNotificationActionPerformed', (a) => {
-    const listId = a.notification.extra?.listId;
-    if (typeof listId === 'string') open(listId);
-  });
+  const h = LocalNotifications.addListener('localNotificationActionPerformed', (a) => open(a.notification.extra ?? {}));
   return () => { h.then((x) => x.remove()); };
 }
+
+/** Show a nudge now, from this phone (used when push isn't set up and the app is in the background). */
+export async function showNudgeNow(n: { id: string; from: string; listName: string; left: number; listId: string }) {
+  if (!native) return;
+  try {
+    if ((await LocalNotifications.checkPermissions()).display !== 'granted') return;
+    await LocalNotifications.schedule({ notifications: [{
+      id: idFor(`nudge:${n.id}`), smallIcon: 'ic_stat_planner', title: `👋 ${n.from} nudged you`, body: nudgeBody(n),
+      extra: { nudgeId: n.id, listId: n.listId },
+    }] });
+  } catch (e) { console.warn('nudge notification failed', e); }
+}
+
+/** "Groceries · 3 left · tap to read" — the same wording the push worker uses. */
+export const nudgeBody = (n: { listName: string; left: number }) =>
+  `${n.listName} · ${n.left ? `${n.left} left to do` : 'all done'} · tap to read the message`;

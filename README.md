@@ -48,6 +48,21 @@ Capacitor needs Node 24+.
    SHA-1 `C0:C6:AB:8B:3D:A2:F2:00:F8:C6:FF:BF:B4:63:02:FF:FB:B0:73:48`; put the Web client ID in
    `googleWebClientId`. Check a fingerprint with `apksigner verify --print-certs planner.apk`, never by eye.
 
+## Nudge push notifications (one-time, free)
+
+Nudges always appear in the in-app Inbox. To make them pop up on the other phone **even when the app is
+closed**, a tiny Cloudflare Worker (`worker/`) sends them through Firebase Cloud Messaging:
+
+1. `android/app/google-services.json`: Firebase → Project settings → Your apps → the Android app → download.
+   (It holds the same public identifiers as `src/firebase-config.ts`, so it is fine in this public repo.)
+2. Secret `FIREBASE_SERVICE_ACCOUNT`: Firebase → Project settings → Service accounts → Generate new private
+   key; paste the whole JSON file. It also lets CI publish `firestore.rules` automatically.
+3. Secrets `CLOUDFLARE_API_TOKEN` (Cloudflare → My Profile → API Tokens → "Edit Cloudflare Workers" template)
+   and `CLOUDFLARE_ACCOUNT_ID`. Open Workers & Pages once in the dashboard first so the account has a
+   workers.dev subdomain.
+
+CI deploys the worker on every push to main and builds its address into the app.
+
 ## Secrets
 
 The release job needs two repository secrets: `KEYSTORE_B64` (base64 of the signing keystore) and `KEYSTORE_PASSWORD`. **Keep a backup of the keystore.** Android only installs an update if it is signed with the same key, so a lost key means uninstalling and reinstalling the app.

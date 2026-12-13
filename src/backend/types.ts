@@ -50,12 +50,35 @@ export interface Item {
   order: number;
   /** Shared reminder time (ms) — both phones get a notification. */
   remindAt: number | null;
+  priority: Priority;
+  /** Last change to this item (add, edit, tick, priority) and who made it. */
+  updatedAt: number;
+  updatedBy: string;
+}
+
+export type Priority = 'high' | 'normal' | 'low';
+export const PRIORITIES: Priority[] = ['high', 'normal', 'low'];
+export const asPriority = (v: unknown): Priority => (v === 'high' || v === 'low' ? v : 'normal');
+
+/** A message from one member to the others about a list ("can you grab these?"). */
+export interface Nudge {
+  id: string;
+  from: string;
+  fromUid: string;
+  listId: string;
+  listName: string;
+  /** Items left to do when it was sent. */
+  left: number;
+  message: string;
+  at: number;
+  /** uids who have opened it. */
+  readBy: string[];
 }
 
 export type ActivityType =
   | 'list_created' | 'list_renamed' | 'list_edited' | 'list_deleted' | 'list_restored'
   | 'item_added' | 'item_edited' | 'item_done' | 'item_undone'
-  | 'items_deleted' | 'items_restored' | 'unchecked_all' | 'reminder_set';
+  | 'items_deleted' | 'items_restored' | 'unchecked_all' | 'reminder_set' | 'priority_set' | 'nudged';
 
 export interface Activity {
   id: string;
@@ -82,6 +105,8 @@ export interface SyncState {
   online: boolean;
   /** Changes made on this phone that the server hasn't confirmed yet. */
   pending: number;
+  /** When this phone last had confirmed up-to-date data from the server (ms), or null if never. */
+  lastSynced: number | null;
 }
 
 /** Who is acting, in which space. */
@@ -121,7 +146,9 @@ export interface Backend {
   reorderList(c: Ctx, listId: string, order: number): void;
 
   onItems(spaceId: string, listId: string, cb: (items: Item[]) => void): Unsub;
-  addItem(c: Ctx, list: ListRef, text: string): void;
+  addItem(c: Ctx, list: ListRef, text: string, priority?: Priority): void;
+  /** Change an item's priority (dragging it to another section passes its new sort key too). */
+  setPriority(c: Ctx, list: ListRef, item: Item, priority: Priority, order?: number): void;
   editItem(c: Ctx, list: ListRef, item: Item, text: string): void;
   setItemDone(c: Ctx, list: ListRef, item: Item, done: boolean): void;
   /** Delete one item or many (clear completed). Undo with restoreItems. */
@@ -135,6 +162,13 @@ export interface Backend {
 
   onActivity(spaceId: string, cb: (a: Activity[]) => void): Unsub;
   onReminders(spaceId: string, cb: (r: Reminder[]) => void): Unsub;
+
+  /** Send a nudge to the other members; returns its id. Queued while offline. */
+  sendNudge(c: Ctx, list: TaskList, message: string): string;
+  onNudges(spaceId: string, cb: (n: Nudge[]) => void): Unsub;
+  markNudgeRead(c: Ctx, nudgeId: string): void;
+  /** Remember this phone's push token so nudges reach it when the app is closed. */
+  registerPushToken(c: Ctx, token: string): void;
 }
 
 export const USERNAME_RE = /^[a-z0-9_]{3,20}$/;

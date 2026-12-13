@@ -1,7 +1,7 @@
 // In-browser stand-in for Firebase, used only for local development and the quick local test run.
 // Data lives in localStorage (shared between tabs, so two tabs act as two phones); the signed-in user
 // lives in sessionStorage (per tab). Mirrors the Firestore rules' membership checks.
-import { makeInviteCode, normaliseUsername, type Activity, type ActivityType, type Backend, type Ctx, type Item, type ListRef, type Reminder, type Space, type TaskList } from './types';
+import { makeInviteCode, normaliseUsername, type Activity, type ActivityType, type Backend, type Ctx, type Item, type ListRef, type Reminder, type Space, type TaskList, type Nudge, asPriority } from './types';
 
 interface DB {
   accounts: Record<string, { uid: string; password: string }>;
@@ -12,6 +12,7 @@ interface DB {
   items: Record<string, Record<string, Omit<Item, 'id'>>>;
   activity: Record<string, Activity[]>;
   reminders: Record<string, Record<string, Omit<Reminder, 'itemId'>>>;
+  nudges: Record<string, Nudge[]>;
 }
 
 const KEY = 'fake-db-v1';
@@ -20,7 +21,7 @@ const load = (): DB => {
     const raw = localStorage.getItem(KEY);
     if (raw) return JSON.parse(raw);
   } catch { /* ignore */ }
-  return { accounts: {}, users: {}, invites: {}, spaces: {}, lists: {}, items: {}, activity: {}, reminders: {} };
+  return { accounts: {}, users: {}, invites: {}, spaces: {}, lists: {}, items: {}, activity: {}, reminders: {}, nudges: {} };
 };
 const id = () => Math.random().toString(36).slice(2, 12);
 
@@ -29,7 +30,7 @@ export function createFakeBackend(): Backend {
   const emit = () => listeners.forEach((l) => l());
   const mutate = (fn: (db: DB) => void) => {
     const db = load();
-    db.activity ??= {}; db.reminders ??= {};
+    db.activity ??= {}; db.reminders ??= {}; db.nudges ??= {};
     fn(db);
     localStorage.setItem(KEY, JSON.stringify(db));
     queueMicrotask(emit);
@@ -84,7 +85,7 @@ export function createFakeBackend(): Backend {
     },
     async signOut() { setSession(null); },
     onProfile(uid, cb) { return sub(() => cb(load().users[uid] ?? null)); },
-    onSyncState(cb) { cb({ online: true, pending: 0 }); return () => {}; },
+    onSyncState(cb) { cb({ online: true, pending: 0, lastSynced: Date.now() }); return () => {}; },
 
     async createSpace(user, name) {
       const sid = 's_' + id();
@@ -173,11 +174,14 @@ export function createFakeBackend(): Backend {
       mutate((db) => { const l = db.lists[c.spaceId]?.[listId]; if (l) l.order = order; });
     },
     onItems(_spaceId, listId, cb) {
-      return sub(() => cb(Object.entries(load().items[listId] ?? {}).map(([k, v]) => ({ id: k, ...v })).sort((a, b) => a.order - b.order)));
+      return sub(() => cb(Object.entries(load().items[listId] ?? {})
+        .map(([k, v]) => ({ id: k, ...v, priority: asPriority(v.priority), updatedAt: v.updatedAt ?? v.createdAt, updatedBy: v.updatedBy ?? v.createdBy }))
+        .sort((a, b) => a.order - b.order)));
     },
-    addItem(c, list, text) {
+    addItem(c, list, text, priority = 'normal') {
       mutate((db) => {
-        (db.items[list.id] ??= {})['i_' + id()] = { text: text.trim(), done: false, doneBy: null, doneAt: null, createdBy: c.user.username, createdAt: Date.now(), order: Date.now() + Math.random(), remindAt: null };
+        const now = Date.now();
+        (db.items[list.id] ??= {})['i_' + id()] = { text: text.trim(), done: false, doneBy: null, doneAt: null, createdBy: c.user.username, createdAt: now, order: now + Math.random(), remindAt: null, priority, updatedAt: now, updatedBy: c.user.username };
         recount(db, c.spaceId, list.id, c.user.username);
         log(db, c, list, 'item_added', text.trim());
       });
@@ -185,7 +189,7 @@ export function createFakeBackend(): Backend {
     editItem(c, list, item, text) {
       mutate((db) => {
         const it = db.items[list.id]?.[item.id];
-        if (it) it.text = text.trim();
+        if (it) Object.assign(it, { text: text.trim(), updatedAt: Date.now(), updatedBy: c.user.username });
         const r = db.reminders[c.spaceId]?.[item.id];
         if (r) r.text = text.trim();
         recount(db, c.spaceId, list.id, c.user.username);
@@ -195,7 +199,8 @@ export function createFakeBackend(): Backend {
     setItemDone(c, list, item, done) {
       mutate((db) => {
         const it = db.items[list.id]?.[item.id];
-        if (it) Object.assign(it, done ? { done: true, doneBy: c.user.username, doneAt: Date.now(), remindAt: null } : { done: false, doneBy: null, doneAt: null });
+        const t = { updatedAt: Date.now(), updatedBy: c.user.username };
+        if (it) Object.assign(it, done ? { done: true, doneBy: c.user.username, doneAt: Date.now(), remindAt: null, ...t } : { done: false, doneBy: null, doneAt: null, ...t });
         if (done) delete db.reminders[c.spaceId]?.[item.id];
         recount(db, c.spaceId, list.id, c.user.username);
         log(db, c, list, done ? 'item_done' : 'item_undone', item.text);
@@ -220,9 +225,18 @@ export function createFakeBackend(): Backend {
     uncheckAll(c, list, items) {
       const n = items.filter((i) => i.done).length;
       mutate((db) => {
-        for (const it of Object.values(db.items[list.id] ?? {})) Object.assign(it, { done: false, doneBy: null, doneAt: null });
+        for (const it of Object.values(db.items[list.id] ?? {})) if (it.done) Object.assign(it, { done: false, doneBy: null, doneAt: null, updatedAt: Date.now(), updatedBy: c.user.username });
         recount(db, c.spaceId, list.id, c.user.username);
         log(db, c, list, 'unchecked_all', String(n));
+      });
+    },
+    setPriority(c, list, item, priority, order) {
+      mutate((db) => {
+        const it = db.items[list.id]?.[item.id];
+        if (!it || it.priority === priority) return;
+        Object.assign(it, { priority, updatedAt: Date.now(), updatedBy: c.user.username }, order != null ? { order } : {});
+        recount(db, c.spaceId, list.id, c.user.username);
+        log(db, c, list, 'priority_set', `${priority}:${item.text}`);
       });
     },
     reorderItem(_c, listId, itemId, order) {
@@ -241,6 +255,27 @@ export function createFakeBackend(): Backend {
     onActivity(spaceId, cb) {
       return sub(() => { const db = load(); cb(isMember(db, spaceId) ? (db.activity?.[spaceId] ?? []).slice(0, 80) : []); });
     },
+    sendNudge(c, list, message) {
+      const nid = 'n_' + id();
+      mutate((db) => {
+        (db.nudges[c.spaceId] ??= []).unshift({
+          id: nid, from: c.user.username, fromUid: c.user.uid, listId: list.id, listName: list.name,
+          left: Math.max(0, list.total - list.doneCount), message: message.trim().slice(0, 300), at: Date.now(), readBy: [c.user.uid],
+        });
+        log(db, c, list, 'nudged', message.trim());
+      });
+      return nid;
+    },
+    onNudges(spaceId, cb) {
+      return sub(() => { const db = load(); cb(isMember(db, spaceId) ? (db.nudges?.[spaceId] ?? []).slice(0, 50) : []); });
+    },
+    markNudgeRead(c, nudgeId) {
+      mutate((db) => {
+        const n = db.nudges[c.spaceId]?.find((x) => x.id === nudgeId);
+        if (n && !n.readBy.includes(c.user.uid)) n.readBy.push(c.user.uid);
+      });
+    },
+    registerPushToken() { /* no push in the browser stand-in */ },
     onReminders(spaceId, cb) {
       return sub(() => cb(Object.entries(load().reminders?.[spaceId] ?? {}).map(([k, v]) => ({ itemId: k, ...v }))));
     },

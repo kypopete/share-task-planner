@@ -122,14 +122,18 @@ await sam.getByTestId('done').getByText(`✓ ${PETE}`).waitFor(T);
 step('Swipe left to delete on Android, then Undo; Sam sees both');
 {
   const row = phone.locator('[data-testid="item"][data-text="Bread (added offline)"]');
-  await row.evaluate((el) => el.scrollIntoView({ block: 'center' }));
-  await sleep(300);
-  const b = await row.boundingBox();
-  const y = b.y + b.height / 2, x = b.x + b.width / 2;
-  await phone.mouse.move(x, y);
-  await phone.mouse.down();
-  for (let i = 1; i <= 10; i++) await phone.mouse.move(x - 16 * i, y + 1);
-  await phone.mouse.up();
+  // a swipe right after scrolling can be read as part of the scroll; try again if it didn't take
+  await retry(async () => {
+    await row.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await sleep(600);
+    const b = await row.boundingBox();
+    const y = b.y + b.height / 2, x = b.x + b.width / 2;
+    await phone.mouse.move(x, y);
+    await phone.mouse.down();
+    for (let i = 1; i <= 10; i++) { await phone.mouse.move(x - 16 * i, y + 1); await sleep(16); }
+    await phone.mouse.up();
+    await phone.getByTestId('undo-bar').waitFor({ timeout: 4000 });
+  }, 3, 500);
   await sam.locator('[data-testid="item"][data-text="Bread (added offline)"]').waitFor({ state: 'detached', ...T });
   await phone.getByTestId('undo-bar').waitFor(T);
   adbShot('05-swipe-delete-undo-bar');

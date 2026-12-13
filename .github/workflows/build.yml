@@ -170,7 +170,7 @@ jobs:
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v6
         if: steps.cfg.outputs.ok == '1'
-        with: { cache-provider: basic }
+        with: { cache-provider: basic, cache-read-only: true }  # the Android test job saves the cache
       - name: Worker address
         id: worker
         if: steps.cfg.outputs.ok == '1'

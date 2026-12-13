@@ -1,7 +1,6 @@
 // The "that felt good" moment when something is ticked off: confetti burst from the checkbox,
 // a soft chime and a success buzz. Finishing a whole list gets a confetti shower and a bigger chime.
-import { Capacitor } from '@capacitor/core';
-import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
+import { feel } from './tactile';
 
 const COLOURS = ['#6ee7c0', '#c7f36b', '#f7a03f', '#f0628f', '#8b5cf6', '#27c3e0', '#ffffff'];
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -35,9 +34,7 @@ function chime(big: boolean) {
 }
 
 function buzzSuccess(big: boolean) {
-  if (Capacitor.isNativePlatform()) {
-    (big ? Haptics.notification({ type: NotificationType.Success }) : Haptics.impact({ style: ImpactStyle.Medium })).catch(() => {});
-  } else navigator.vibrate?.(big ? [20, 60, 30] : 15);
+  feel(big ? 'celebrate' : 'success');
 }
 
 /** Little confetti pop around a point (the checkbox). */

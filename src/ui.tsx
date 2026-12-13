@@ -1,7 +1,7 @@
 // Small shared building blocks: icons, progress ring, bottom sheets.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
-import { GRADIENTS, whenLabel } from './util';
+import { GRADIENTS, dateLabel, daysUntil, dueLabel, fromDateInput, startOfDay, toDateInput, whenLabel } from './util';
 import type { ListLook } from './backend';
 
 export function Icon({ name }: { name: string }) {
@@ -18,6 +18,7 @@ export function Icon({ name }: { name: string }) {
     trash: <path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" />,
     up: <path d="M6 15l6-6 6 6" />,
     down: <path d="M6 9l6 6 6-6" />,
+    calendar: <><rect x="4" y="5.5" width="16" height="14.5" rx="3" /><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4" /></>,
     bell: <><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z" /><path d="M10 20.5a2 2 0 0 0 4 0" /></>,
     reset: <><path d="M4 12a8 8 0 1 0 2.4-5.7" /><path d="M4 4v4.5h4.5" /></>,
     wave: <><path d="M8.5 12.5V6.8a1.4 1.4 0 0 1 2.8 0v4.7M11.3 11V5.4a1.4 1.4 0 0 1 2.8 0V11M14.1 11V6.6a1.4 1.4 0 0 1 2.8 0v6.9c0 3.9-2.6 6.5-6 6.5-2.4 0-3.9-1.1-5.1-3l-2.2-3.6a1.4 1.4 0 0 1 2.3-1.6l1.6 2V8.9a1.4 1.4 0 0 1 2.8 0" /><path d="M19 3.5c1 .8 1.6 1.8 1.8 3M4.5 3.8C3.6 4.6 3 5.6 2.8 6.8" /></>,
@@ -52,6 +53,29 @@ export function Ring({ value, size = 64 }: { value: number; size?: number }) {
         stroke-dasharray={`${c * value} ${c}`} transform="rotate(-90 32 32)" />}
       {full && <path d="M21 33l7.5 7.5L44 25" fill="none" stroke="#1a1030" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" />}
     </svg>
+  );
+}
+
+/**
+ * Days until a list's end date: the number, with a ring that drains from when the list was made
+ * to the end of the due day. Turns amber in the last week, orange on the last day, red when late.
+ */
+export function Countdown({ dueAt, from, size = 46 }: { dueAt: number; from: number; size?: number }) {
+  const days = daysUntil(dueAt);
+  const end = startOfDay(dueAt) + 864e5;
+  const left = Math.max(0, Math.min(1, (end - Date.now()) / Math.max(1, end - Math.min(from, end - 864e5))));
+  const tone = days < 0 ? 'late' : days <= 1 ? 'urgent' : days <= 7 ? 'soon' : 'ok';
+  const r = 26, c = 2 * Math.PI * r;
+  const [num, unit] = days < 0 ? [String(-days), 'late'] : days === 0 ? ['!', 'today'] : [String(days), days === 1 ? 'day' : 'days'];
+  return (
+    <span class={`countdown ${tone}`} style={{ width: `${size}px`, height: `${size}px` }} role="img" aria-label={dueLabel(dueAt)} data-testid="countdown">
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <circle cx="32" cy="32" r={r} fill="rgba(18,10,29,.28)" stroke="rgba(255,255,255,.22)" stroke-width="6" />
+        <circle class="cd-arc" cx="32" cy="32" r={r} fill="none" stroke-width="6" stroke-linecap="round"
+          stroke-dasharray={`${c * left} ${c}`} transform="rotate(-90 32 32)" />
+      </svg>
+      <b>{num}</b><small>{unit}</small>
+    </span>
   );
 }
 
@@ -137,11 +161,14 @@ export function ListSheet({ title, cta, initial, onSubmit, onClose }: {
   const [name, setName] = useState(initial?.name ?? '');
   const [color, setColor] = useState(initial?.color ?? 0);
   const [icon, setIcon] = useState(initial?.icon || LIST_ICONS[0]);
+  const [dueAt, setDueAt] = useState<number | null>(initial?.dueAt ?? null);
+  const [priorities, setPriorities] = useState(!!initial?.priorities);
+  const inDays = (n: number) => startOfDay(Date.now() + n * 864e5);
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => { ref.current?.focus(); if (initial) ref.current?.select(); }, []);
   return (
     <Sheet title={title} onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) onSubmit({ name, color, icon }); }}>
+      <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) onSubmit({ name, color, icon, dueAt, priorities }); }}>
         <div class="name-row">
           <span class={`icon-tile grad-${GRADIENTS[color % GRADIENTS.length]}`} aria-hidden="true">{icon}</span>
           <input ref={ref} class="sheet-input" data-testid="new-list-name" placeholder="e.g. Weekend jobs" value={name} maxLength={60}
@@ -158,6 +185,23 @@ export function ListSheet({ title, cta, initial, onSubmit, onClose }: {
             <button type="button" key={g} role="radio" aria-checked={color === i} aria-label={g} class={`swatch grad-${g} ${color === i ? 'on' : ''}`} onClick={() => setColor(i)} />
           ))}
         </div>
+        <div class="opt-block">
+          <div class="opt-head"><Icon name="calendar" /><span>End date</span>
+            {dueAt != null && <button type="button" class="link-btn" onClick={() => setDueAt(null)} data-testid="due-clear">Remove</button>}</div>
+          <div class="chips">
+            {([['1 week', 7], ['2 weeks', 14], ['1 month', 30]] as const).map(([label, n]) => (
+              <button type="button" key={label} class={`chip ${dueAt === inDays(n) ? 'on' : ''}`} onClick={() => setDueAt(inDays(n))} data-testid="due-chip">{label}</button>
+            ))}
+            <input type="date" class="chip date-chip" min={toDateInput(Date.now())} value={dueAt != null ? toDateInput(dueAt) : ''} aria-label="End date"
+              data-testid="due-date" onInput={(e) => { const v = (e.target as HTMLInputElement).value; setDueAt(v ? fromDateInput(v) : null); }} />
+          </div>
+          {dueAt != null && <p class="muted small">{dateLabel(dueAt)} · {dueLabel(dueAt)}</p>}
+        </div>
+        <label class="opt-block toggle-row opt-toggle">
+          <span><span class="opt-head"><Icon name="flag" /><span>Priorities</span></span>
+            <small class="muted">Sort tasks into High, Normal and Low</small></span>
+          <input type="checkbox" class="switch" checked={priorities} onChange={(e) => setPriorities((e.target as HTMLInputElement).checked)} data-testid="priorities-toggle" />
+        </label>
         <button class="btn primary" type="submit" disabled={!name.trim()} data-testid="create-list">{cta}</button>
       </form>
     </Sheet>

@@ -113,7 +113,9 @@ service cloud.firestore {
 
       match /lists/{listId} {
         allow read, delete: if isMember(spaceId);
-        allow create, update: if isMember(spaceId) && shortText(request.resource.data.name, 60);
+        allow create, update: if isMember(spaceId) && shortText(request.resource.data.name, 60)
+          && request.resource.data.get('priorities', false) is bool
+          && (request.resource.data.get('dueAt', null) == null || request.resource.data.dueAt is timestamp);
 
         match /items/{itemId} {
           allow read, delete: if isMember(spaceId);

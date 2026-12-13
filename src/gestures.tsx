@@ -194,7 +194,9 @@ export function GestureList<T extends Sortable>({ items, render, rowProps, class
       let to = 0;
       s.rows.forEach((r, i) => { if (i !== s.from && r.mid < centre) to++; });
       if (section && to === 0) to = 1; // nothing goes above the first section's header
-      s.to = over ? s.from : to;
+      const next = over ? s.from : to;
+      if (next !== s.to) buzz(); // a detent tick each time the row passes another
+      s.to = next;
       const shift = me.h + s.gap;
       const yOf = (i: number) => {
         if (i === s.from) return 0;

@@ -35,9 +35,13 @@ export interface TaskList {
   icon: string;
   /** Shared reminder for the whole list (ms). */
   remindAt: number | null;
+  /** Optional end date: local midnight of the day it's due (ms), or null. */
+  dueAt: number | null;
+  /** High / Normal / Low panels — off unless turned on for this list. */
+  priorities: boolean;
 }
 
-export interface ListLook { name: string; color: number; icon: string }
+export interface ListLook { name: string; color: number; icon: string; dueAt?: number | null; priorities?: boolean }
 
 export interface Item {
   id: string;
@@ -138,7 +142,8 @@ export interface Backend {
   onLists(spaceId: string, cb: (lists: TaskList[]) => void): Unsub;
   createList(c: Ctx, look: ListLook): string;
   /** Change a list's name, colour and/or icon. */
-  updateList(c: Ctx, list: TaskList, look: ListLook): void;
+  /** Turning priorities on or off puts every item back to Normal, so pass the list's items. */
+  updateList(c: Ctx, list: TaskList, look: ListLook, items?: Item[]): void;
   setListReminder(c: Ctx, list: TaskList, at: number | null): void;
   /** Deletes the list and its items; returns the items so the deletion can be undone. */
   deleteList(c: Ctx, list: TaskList): Promise<Item[]>;

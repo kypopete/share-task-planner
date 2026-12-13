@@ -160,7 +160,7 @@ export function Main({ user, spaceId, onToast, update, onCheckUpdate }: {
         {current ? (
           <ListDetail key={current.id} ctx={ctx} list={current} space={space} addInputRef={addInputRef} sync={sync}
             activity={activity} seenAt={seen[current.id] ?? 0} onSeen={() => markSeen(current.id)}
-            onBack={() => setOpenList(null)} onToast={onToast} offerUndo={offerUndo} onNudge={() => startNudge(current.id)} />
+            onBack={() => setOpenList(null)} onToast={onToast} offerUndo={offerUndo} onNudge={() => startNudge(current.id)} canNudge={others.length > 0} />
         ) : tab === 'home' ? (
           <Home ctx={ctx} lists={lists} space={space} sync={sync} seen={seen} onOpen={open} onNew={() => setSheet('new-list')} onBin={binList} />
         ) : tab === 'share' ? (

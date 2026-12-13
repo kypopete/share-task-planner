@@ -119,23 +119,25 @@ export function createFakeBackend(): Backend {
       return sub(() => {
         const db = load();
         if (!isMember(db, spaceId)) return cb([]);
-        cb(Object.entries(db.lists[spaceId] ?? {}).map(([k, v]) => ({ id: k, ...v, icon: v.icon ?? '', remindAt: v.remindAt ?? null })).sort((a, b) => a.order - b.order));
+        cb(Object.entries(db.lists[spaceId] ?? {}).map(([k, v]) => ({ id: k, ...v, icon: v.icon ?? '', remindAt: v.remindAt ?? null, dueAt: v.dueAt ?? null, priorities: v.priorities === true })).sort((a, b) => a.order - b.order));
       });
     },
     createList(c, look) {
       const lid = 'l_' + id();
       const now = Date.now();
       mutate((db) => {
-        (db.lists[c.spaceId] ??= {})[lid] = { name: look.name.trim(), color: look.color, icon: look.icon, total: 0, doneCount: 0, createdBy: c.user.username, createdAt: now, updatedAt: now, updatedBy: c.user.username, order: now, remindAt: null };
+        (db.lists[c.spaceId] ??= {})[lid] = { name: look.name.trim(), color: look.color, icon: look.icon, total: 0, doneCount: 0, createdBy: c.user.username, createdAt: now, updatedAt: now, updatedBy: c.user.username, order: now, remindAt: null, dueAt: look.dueAt ?? null, priorities: !!look.priorities };
         log(db, c, { id: lid, name: look.name.trim() }, 'list_created');
       });
       return lid;
     },
     updateList(c, list, look) {
       const name = look.name.trim();
+      const priorities = look.priorities ?? list.priorities;
       mutate((db) => {
         const l = db.lists[c.spaceId]?.[list.id];
-        if (l) Object.assign(l, { name, color: look.color, icon: look.icon, updatedAt: Date.now(), updatedBy: c.user.username });
+        if (l) Object.assign(l, { name, color: look.color, icon: look.icon, dueAt: look.dueAt === undefined ? list.dueAt : look.dueAt, priorities, updatedAt: Date.now(), updatedBy: c.user.username });
+        if (priorities !== list.priorities) for (const it of Object.values(db.items[list.id] ?? {})) it.priority = 'normal';
         const r = db.reminders[c.spaceId]?.[`list:${list.id}`];
         if (r) Object.assign(r, { text: name, listName: name });
         log(db, c, { id: list.id, name }, name !== list.name ? 'list_renamed' : 'list_edited', name);

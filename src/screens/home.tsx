@@ -1,8 +1,8 @@
 // Lists overview: a compact summary, then every list as a card. Long-press a card to reorder.
 import { backend, type Ctx, type Space, type SyncState, type TaskList } from '../backend';
 import { GestureList } from '../gestures';
-import { Icon, Num, Progress, Ring } from '../ui';
-import { gradientOf, timeAgo, whenLabel } from '../util';
+import { Countdown, Icon, Num, Progress, Ring } from '../ui';
+import { gradientOf, hintUsed, markHint, timeAgo, whenLabel } from '../util';
 import { seenAtFor, type Seen } from '../seen';
 
 export function SyncPill({ sync }: { sync: SyncState }) {
@@ -49,10 +49,10 @@ export function Home({ ctx, lists, space, sync, seen, onOpen, onNew, onBin }: {
       ) : (
         <>
           <GestureList items={lists} class="lists" testId="lists"
-            onMove={(l, order) => backend.reorderList(ctx, l.id, order)} onBin={onBin}
+            onMove={(l, order) => { markHint('lists'); backend.reorderList(ctx, l.id, order); }} onBin={(l) => { markHint('lists'); onBin(l); }}
             render={(l) => <ListCard list={l} onOpen={() => onOpen(l.id)}
               changed={!!l.updatedBy && l.updatedBy !== ctx.user.username && l.updatedAt > seenAtFor(seen, l.id)} />} />
-          <p class="muted small center-text hint-line">Hold a list to move it, or drag it onto the bin</p>
+          {!hintUsed('lists') && <p class="muted small center-text hint-line">Hold a list to move it, or drag it onto the bin</p>}
         </>
       )}
     </>
@@ -75,7 +75,8 @@ function ListCard({ list, onOpen, changed }: { list: TaskList; onOpen: () => voi
         {due && <p class="lc-meta remind-line" data-testid="list-reminder"><Icon name="bell" />{whenLabel(due)}</p>}
       </div>
       {changed && <i class="new-dot" aria-label="changed since you last looked" data-testid="changed-dot" />}
-      <Ring value={list.total ? list.doneCount / list.total : 0} size={40} />
+      {list.dueAt != null && !finished && <Countdown dueAt={list.dueAt} from={list.createdAt} />}
+      {list.total > 0 && <Ring value={list.doneCount / list.total} size={40} />}
     </button>
   );
 }

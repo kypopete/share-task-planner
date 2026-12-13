@@ -71,6 +71,13 @@ test('priority panels, what changed, and nudges between two phones', async ({ br
     await pete.getByTestId('add-input').press('Enter');
     await expect(item(pete, t)).toBeVisible();
   };
+  // priorities are off until turned on for the list
+  await expect(pete.getByTestId('section-high')).toHaveCount(0);
+  await expect(pete.getByTestId('prio-high')).toHaveCount(0);
+  await pete.getByTestId('list-menu').click();
+  await pete.getByTestId('menu-edit').click();
+  await pete.getByTestId('priorities-toggle').check();
+  await pete.getByTestId('create-list').click();
   // all three panels show even when empty
   for (const p of ['high', 'normal', 'low']) await expect(pete.getByTestId(`section-${p}`)).toBeVisible();
   await add('Milk');
@@ -149,7 +156,35 @@ test('priority panels, what changed, and nudges between two phones', async ({ br
   await expect(sam.getByTestId('nudge-arrival')).toContainText(`${PETE} nudged you`);
   await expect(sam.getByTestId('nudge-entry').filter({ hasText: 'nudged you' })).toHaveCount(1);
   await shot(sam, '36-inbox');
+  // ── Turning priorities off asks first, then everything goes back to one list at Normal ──
+  await pete.getByTestId('nudge-open-list').waitFor({ state: 'detached' }).catch(() => {});
+  await pete.getByTestId('nav-home').click();
+  await card(pete, 'Shopping').click();
+  await pete.getByTestId('list-menu').click();
+  await pete.getByTestId('menu-edit').click();
+  await pete.getByTestId('priorities-toggle').uncheck();
+  await pete.getByTestId('create-list').click();
+  await expect(pete.getByTestId('confirm-priorities-off')).toBeVisible();
+  await shot(pete, '37-priorities-off-confirm');
+  await pete.getByTestId('confirm-priorities-off').click();
+  await expect(pete.getByTestId('section-high')).toHaveCount(0);
+  await expect.poll(async () => (await todo(pete)).every((t) => t.startsWith('normal:'))).toBe(true);
+
+  // ── End date: a countdown on the card, and the date in the list ──
+  await pete.getByTestId('list-menu').click();
+  await pete.getByTestId('menu-edit').click();
+  await pete.getByTestId('due-chip').first().click(); // 1 week
+  await shot(pete, '39-edit-list-sheet');
+  await pete.getByTestId('create-list').click();
+  await expect(pete.getByTestId('due-line')).toContainText('7 days left');
+  await pete.getByTestId('back').click();
+  await expect(card(pete, 'Shopping').getByTestId('countdown')).toHaveAttribute('aria-label', '7 days left');
+  await shot(pete, '38-countdown');
+  await sam.getByTestId('nav-home').click();
+  await expect(card(sam, 'Shopping').getByTestId('countdown')).toBeVisible();
+
   // activity records nudges too
+  await sam.getByTestId('nav-inbox').click();
   await sam.getByTestId('inbox-activity').click();
   await expect(sam.getByTestId('activity')).toContainText(`${SAM} sent a nudge: “Can you grab these on the way home?”`.replace(SAM, 'You'));
 });

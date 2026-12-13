@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
+import { feel } from './tactile';
 import { backend, friendlyError, type Profile, type SessionUser } from './backend';
 import { firebaseConfigured } from './firebase-config';
 import { Splash } from './ui';
@@ -22,7 +23,7 @@ export function App() {
     return backend.onProfile(user.uid, setProfile);
   }, [user?.uid]);
   useEffect(() => {
-    const h = (e: Event) => setToast(friendlyError((e as CustomEvent).detail));
+    const h = (e: Event) => { feel('error'); setToast(friendlyError((e as CustomEvent).detail)); };
     window.addEventListener('backend-error', h);
     return () => window.removeEventListener('backend-error', h);
   }, []);

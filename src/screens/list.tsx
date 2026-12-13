@@ -3,13 +3,13 @@
 // clear completed, and "since you last looked" for the other person's changes.
 import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { backend, PRIORITIES, type Activity, type Ctx, type Item, type Priority, type Space, type SyncState, type TaskList } from '../backend';
+import { backend, PRIORITIES, type ListLook, type Activity, type Ctx, type Item, type Priority, type Space, type SyncState, type TaskList } from '../backend';
 import { describe } from './inbox';
 import { GestureList } from '../gestures';
 import { ensureNotifyPermission } from '../reminders';
 import { Icon, ListSheet, Num, Progress, ReminderSheet, Ring, Sheet } from '../ui';
 import { rewardListDone, rewardTick } from '../celebrate';
-import { buzz, gradientOf, timeAgo, whenLabel } from '../util';
+import { buzz, dateLabel, daysUntil, dueLabel, gradientOf, hintUsed, markHint, timeAgo, whenLabel } from '../util';
 
 export type OfferUndo = (message: string, undo: () => void) => void;
 
@@ -18,10 +18,10 @@ interface Head { id: string; order: number; head: Priority; count: number }
 type Row = Item | Head;
 const isHead = (r: Row): r is Head => 'head' in r;
 
-export function ListDetail({ ctx, list, space, addInputRef, sync, activity, seenAt, onSeen, onBack, onToast, offerUndo, onNudge }: {
+export function ListDetail({ ctx, list, space, addInputRef, sync, activity, seenAt, onSeen, onBack, onToast, offerUndo, onNudge, canNudge }: {
   ctx: Ctx; list: TaskList; space: Space | null; addInputRef: { current: HTMLInputElement | null }; sync: SyncState;
   activity: Activity[] | null; seenAt: number; onSeen: () => void;
-  onBack: () => void; onToast: (m: string) => void; offerUndo: OfferUndo; onNudge: () => void;
+  onBack: () => void; onToast: (m: string) => void; offerUndo: OfferUndo; onNudge: () => void; canNudge: boolean;
 }) {
   const [items, setItems] = useState<Item[] | null>(null);
   const [text, setText] = useState('');
@@ -30,7 +30,8 @@ export function ListDetail({ ctx, list, space, addInputRef, sync, activity, seen
   const [since] = useState(seenAt);
   useEffect(() => () => onSeen(), []);
   const me = ctx.user.username;
-  const [menu, setMenu] = useState<null | 'menu' | 'edit' | 'delete'>(null);
+  const [menu, setMenu] = useState<null | 'menu' | 'edit' | 'delete' | 'priorities-off'>(null);
+  const [pendingLook, setPendingLook] = useState<ListLook | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [reminderFor, setReminderFor] = useState<Item | 'list' | null>(null);
   const [showDone, setShowDone] = useState(true);
@@ -83,7 +84,7 @@ export function ListDetail({ ctx, list, space, addInputRef, sync, activity, seen
   const add = (e: Event) => {
     e.preventDefault();
     if (!text.trim()) return;
-    backend.addItem(ctx, list, text, prio);
+    backend.addItem(ctx, list, text, list.priorities ? prio : 'normal');
     setText('');
     setPrio('normal');
   };
@@ -103,6 +104,7 @@ export function ListDetail({ ctx, list, space, addInputRef, sync, activity, seen
   });
   const moveRow = (r: Row, order: number, section?: string) => {
     if (isHead(r)) return;
+    markHint('items');
     const p = (section as Priority | undefined) ?? r.priority;
     if (p !== r.priority) backend.setPriority(ctx, list, r, p, order);
     else backend.reorderItem(ctx, list.id, r.id, order);
@@ -125,7 +127,7 @@ export function ListDetail({ ctx, list, space, addInputRef, sync, activity, seen
       <header class="top detail-top">
         <button class="icon-btn" aria-label="Back" onClick={onBack} data-testid="back"><Icon name="back" /></button>
         <h1 class="title sm" data-testid="list-title">{list.name}</h1>
-        <button class="icon-btn" aria-label="Nudge about this list" onClick={onNudge} data-testid="nudge-btn"><Icon name="wave" /></button>
+        {canNudge && <button class="icon-btn" aria-label="Nudge about this list" onClick={onNudge} data-testid="nudge-btn"><Icon name="wave" /></button>}
         <button class="icon-btn" aria-label="List options" onClick={() => setMenu('menu')} data-testid="list-menu"><Icon name="dots" /></button>
       </header>
       <section class={`card summary grad-${gradientOf(list.color)}`}>
@@ -135,7 +137,12 @@ export function ListDetail({ ctx, list, space, addInputRef, sync, activity, seen
             <Num value={doneN} class="lg" /><span class="of">/ {total}</span>
           </div>
           <Progress value={total ? doneN / total : 0} light />
-          <p class="lc-meta">{list.updatedBy ? `Last change by ${list.updatedBy} · ${timeAgo(list.updatedAt)}` : ''}</p>
+          {list.dueAt != null && !(total > 0 && doneN === total) && (
+            <button class={`lc-meta due-line ${daysUntil(list.dueAt) < 0 ? 'late' : ''}`} onClick={() => setMenu('edit')} data-testid="due-line">
+              <Icon name="calendar" />Ends {dateLabel(list.dueAt)} · {dueLabel(list.dueAt)}
+            </button>
+          )}
+          {list.updatedBy && <p class="lc-meta">Last change by {list.updatedBy} · {timeAgo(list.updatedAt)}</p>}
           {listDue && <button class="lc-meta remind-line" onClick={() => setReminderFor('list')} data-testid="list-reminder"><Icon name="bell" />{whenLabel(listDue)}</button>}
         </div>
         <Ring value={total ? doneN / total : 0} />
@@ -152,24 +159,26 @@ export function ListDetail({ ctx, list, space, addInputRef, sync, activity, seen
           onInput={(e) => setText((e.target as HTMLInputElement).value)} />
         <button class="add-btn" type="submit" aria-label="Add" disabled={!text.trim()} data-testid="add-btn"><Icon name="plus" /></button>
       </form>
-      <div class="prio-pick" role="radiogroup" aria-label="Priority for the new item">
-        {PRIORITIES.map((p) => (
-          <button type="button" key={p} role="radio" aria-checked={prio === p} class={`prio-opt prio-${p} ${prio === p ? 'on' : ''}`}
-            onClick={() => setPrio(p)} data-testid={`prio-${p}`}><i />{p === 'normal' ? 'Normal' : p === 'high' ? 'High' : 'Low'}</button>
-        ))}
-      </div>
+      {list.priorities && (
+        <div class="prio-pick" role="radiogroup" aria-label="Priority for the new item">
+          {PRIORITIES.map((p) => (
+            <button type="button" key={p} role="radio" aria-checked={prio === p} class={`prio-opt prio-${p} ${prio === p ? 'on' : ''}`}
+              onClick={() => setPrio(p)} data-testid={`prio-${p}`}><i />{p === 'normal' ? 'Normal' : p === 'high' ? 'High' : 'Low'}</button>
+          ))}
+        </div>
+      )}
 
-      <GestureList<Row> items={sections} class="items" testId="todo"
-        section={(r) => (isHead(r) ? r.head : null)}
+      <GestureList<Row> items={list.priorities ? sections : todo} class="items" testId="todo"
+        section={list.priorities ? (r) => (isHead(r) ? r.head : null) : undefined}
         render={(r) => (isHead(r) ? (
           <div class={`section-label prio-${r.head}`}><i />{PRIORITY_LABEL[r.head]}<span class="muted">{r.count || 'drag tasks here'}</span></div>
         ) : row(r))}
         rowProps={(r) => (isHead(r) ? { 'data-testid': `section-${r.head}` } : rowProps(r))}
         onMove={moveRow} onBin={(r) => { if (!isHead(r)) deleteOne(r); }}
-        swipeRight={{ label: <><Icon name="check" />Tick</>, run: (r) => { if (!isHead(r)) toggle(r); } }}
-        swipeLeft={{ ...swipeLeft, run: (r) => { if (!isHead(r)) deleteOne(r); } }} />
+        swipeRight={{ label: <><Icon name="check" />Tick</>, run: (r) => { if (!isHead(r)) { markHint('items'); toggle(r); } } }}
+        swipeLeft={{ ...swipeLeft, run: (r) => { if (!isHead(r)) { markHint('items'); deleteOne(r); } } }} />
       {items && todo.length === 0 && <p class="muted small center-text">{done.length ? 'Everything’s ticked off 🎉' : 'Add the first item above.'}</p>}
-      {items && items.length > 0 && items.length < 4 && (
+      {items && items.length > 0 && items.length < 4 && !hintUsed('items') && (
         <p class="muted small center-text hint-line">Swipe right to tick, left to delete · hold to move or bin</p>
       )}
 
@@ -187,24 +196,39 @@ export function ListDetail({ ctx, list, space, addInputRef, sync, activity, seen
 
       {menu === 'menu' && (
         <Sheet onClose={() => setMenu(null)} title={list.name}>
-          <button class="sheet-item" onClick={() => setMenu('edit')} data-testid="menu-edit"><Icon name="pen" />Edit list <small class="muted">name, icon, colour</small></button>
+          <button class="sheet-item" onClick={() => setMenu('edit')} data-testid="menu-edit"><Icon name="pen" />Edit list <small class="muted">name, look, end date, priorities</small></button>
           <button class="sheet-item" onClick={() => { setMenu(null); setReminderFor('list'); }} data-testid="menu-reminder">
             <Icon name="bell" />{list.remindAt ? 'Change reminder' : 'Remind us about this list'}{list.remindAt && <small class="muted">{whenLabel(list.remindAt)}</small>}
           </button>
-          <button class="sheet-item" disabled={!done.length} data-testid="menu-uncheck"
-            onClick={() => { backend.uncheckAll(ctx, list, items ?? []); setMenu(null); }}>
-            <Icon name="reset" />Untick everything <small class="muted">to reuse the list</small>
-          </button>
-          <button class="sheet-item" disabled={!done.length} data-testid="menu-clear"
-            onClick={() => { remove(done, `Cleared ${done.length} completed`); setMenu(null); }}>
-            <Icon name="check" />Clear completed
-          </button>
+          {done.length > 0 && (
+            <>
+              <button class="sheet-item" data-testid="menu-uncheck" onClick={() => { backend.uncheckAll(ctx, list, items ?? []); setMenu(null); }}>
+                <Icon name="reset" />Untick everything <small class="muted">to reuse the list</small>
+              </button>
+              <button class="sheet-item" data-testid="menu-clear" onClick={() => { remove(done, `Cleared ${done.length} completed`); setMenu(null); }}>
+                <Icon name="check" />Clear completed
+              </button>
+            </>
+          )}
           <button class="sheet-item danger" onClick={() => setMenu('delete')} data-testid="menu-delete"><Icon name="trash" />Delete list</button>
         </Sheet>
       )}
       {menu === 'edit' && (
-        <ListSheet title="Edit list" cta="Save" initial={{ name: list.name, color: list.color, icon: list.icon }} onClose={() => setMenu(null)}
-          onSubmit={(look) => { backend.updateList(ctx, list, look); setMenu(null); }} />
+        <ListSheet title="Edit list" cta="Save" initial={{ name: list.name, color: list.color, icon: list.icon, dueAt: list.dueAt, priorities: list.priorities }}
+          onClose={() => setMenu(null)}
+          onSubmit={(look) => {
+            // turning priorities off would put tasks that have one back to Normal: check first
+            if (list.priorities && !look.priorities && (items ?? []).some((i) => i.priority !== 'normal')) { setPendingLook(look); setMenu('priorities-off'); return; }
+            backend.updateList(ctx, list, look, items ?? []);
+            setMenu(null);
+          }} />
+      )}
+      {menu === 'priorities-off' && pendingLook && (
+        <Sheet onClose={() => setMenu(null)} title="Turn off priorities?">
+          <p class="muted">{(items ?? []).filter((i) => i.priority !== 'normal').length} tasks have a High or Low priority. They’ll all go back to Normal, in one list.</p>
+          <button class="btn danger" data-testid="confirm-priorities-off" onClick={() => { backend.updateList(ctx, list, pendingLook, items ?? []); setMenu(null); }}>Turn off priorities</button>
+          <button class="btn secondary" onClick={() => setMenu('edit')}>Keep them</button>
+        </Sheet>
       )}
       {menu === 'delete' && (
         <Sheet onClose={() => setMenu(null)} title={`Delete “${list.name}”?`}>

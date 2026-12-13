@@ -389,6 +389,7 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
             createdBy: x.createdBy, createdAt, updatedAt: toMs(x.updatedAt), updatedBy: x.updatedBy ?? '',
             order: typeof x.order === 'number' ? x.order : createdAt,
             icon: typeof x.icon === 'string' ? x.icon : '', remindAt: x.remindAt ? toMs(x.remindAt) : null,
+            dueAt: x.dueAt ? toMs(x.dueAt) : null, priorities: x.priorities === true,
           } satisfies TaskList;
         });
         cb(lists.sort((a, b) => a.order - b.order));
@@ -400,17 +401,24 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
       write((b) => {
         b.set(ref, {
           name: look.name.trim(), color: look.color, icon: look.icon, total: 0, doneCount: 0, createdBy: c.user.username,
-          createdAt: serverTimestamp(), order: Date.now(), remindAt: null, ...touch(c.user),
+          createdAt: serverTimestamp(), order: Date.now(), remindAt: null, dueAt: ts(look.dueAt ?? null), priorities: !!look.priorities, ...touch(c.user),
         });
       });
       log(c, { id: ref.id, name: look.name.trim() }, 'list_created');
       return ref.id;
     },
 
-    updateList(c, list, look) {
+    updateList(c, list, look, items = []) {
       const name = look.name.trim();
+      const priorities = look.priorities ?? list.priorities;
       write((b) => {
-        b.update(listDoc(c.spaceId, list.id), { name, color: look.color, icon: look.icon, ...touch(c.user) });
+        b.update(listDoc(c.spaceId, list.id), {
+          name, color: look.color, icon: look.icon, dueAt: ts(look.dueAt === undefined ? list.dueAt : look.dueAt), priorities, ...touch(c.user),
+        });
+        // switching priorities on or off starts everyone back at Normal
+        if (priorities !== list.priorities) {
+          items.filter((i) => i.priority !== 'normal').forEach((i) => b.update(doc(itemsCol(c.spaceId, list.id), i.id), { priority: 'normal' }));
+        }
       });
       if (list.remindAt && name !== list.name) sideCommit((sb) => sb.update(reminderDoc(c.spaceId, listReminderId(list.id)), { text: name, listName: name }));
       log(c, { id: list.id, name }, name !== list.name ? 'list_renamed' : 'list_edited', name);
@@ -444,7 +452,8 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
       write((b) => {
         b.set(listDoc(c.spaceId, list.id), {
           name: list.name, color: list.color, icon: list.icon, total: items.length, doneCount: items.filter((i) => i.done).length,
-          createdBy: list.createdBy, createdAt: Timestamp.fromMillis(list.createdAt), order: list.order, remindAt: ts(list.remindAt), ...touch(c.user),
+          createdBy: list.createdBy, createdAt: Timestamp.fromMillis(list.createdAt), order: list.order, remindAt: ts(list.remindAt),
+          dueAt: ts(list.dueAt), priorities: list.priorities, ...touch(c.user),
         });
         items.forEach((i) => b.set(doc(itemsCol(c.spaceId, list.id), i.id), itemData(i)));
       });

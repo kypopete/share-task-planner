@@ -3,7 +3,7 @@ import { backend, type Ctx, type Space, type SyncState, type TaskList } from '..
 import { GestureList } from '../gestures';
 import { Icon, Num, Progress, Ring } from '../ui';
 import { gradientOf, timeAgo, whenLabel } from '../util';
-import type { Seen } from '../seen';
+import { seenAtFor, type Seen } from '../seen';
 
 export function SyncPill({ sync }: { sync: SyncState }) {
   const synced = sync.lastSynced ? `synced ${timeAgo(sync.lastSynced)}` : 'not synced yet';
@@ -15,7 +15,7 @@ export function SyncPill({ sync }: { sync: SyncState }) {
 }
 
 export function Home({ ctx, lists, space, sync, seen, onOpen, onNew, onBin }: {
-  ctx: Ctx; lists: TaskList[] | null; space: Space | null; sync: SyncState; seen: Seen | null; onOpen: (id: string) => void; onNew: () => void;
+  ctx: Ctx; lists: TaskList[] | null; space: Space | null; sync: SyncState; seen: Seen; onOpen: (id: string) => void; onNew: () => void;
   onBin: (list: TaskList) => void;
 }) {
   const open = lists?.reduce((n, l) => n + (l.total - l.doneCount), 0) ?? 0;
@@ -51,7 +51,7 @@ export function Home({ ctx, lists, space, sync, seen, onOpen, onNew, onBin }: {
           <GestureList items={lists} class="lists" testId="lists"
             onMove={(l, order) => backend.reorderList(ctx, l.id, order)} onBin={onBin}
             render={(l) => <ListCard list={l} onOpen={() => onOpen(l.id)}
-              changed={!!seen && l.updatedBy !== ctx.user.username && !!l.updatedBy && l.updatedAt > (seen[l.id] ?? 0)} />} />
+              changed={!!l.updatedBy && l.updatedBy !== ctx.user.username && l.updatedAt > seenAtFor(seen, l.id)} />} />
           <p class="muted small center-text hint-line">Hold a list to move it, or drag it onto the bin</p>
         </>
       )}

@@ -7,7 +7,7 @@ import { backend, type Activity, type Nudge, type SessionUser, type Space, type 
 import { ensureNotifyPermission, onNotificationTapped, showNudgeNow, syncReminders } from '../reminders';
 import { initPush, type NudgeTap } from '../push';
 import { PUSH_ENABLED } from '../push-config';
-import { loadSeen, saveSeen, type Seen } from '../seen';
+import { FIRST_RUN, loadSeen, saveSeen, type Seen } from '../seen';
 import { Icon, ListSheet, NudgeSheet } from '../ui';
 import { useBinState } from '../gestures';
 import type { UpdateInfo } from '../updater';
@@ -102,15 +102,13 @@ export function Main({ user, spaceId, onToast, update, onCheckUpdate }: {
   const goInbox = () => { setInboxView(unreadNudges ? 'nudges' : inboxView); go('inbox'); };
 
   // When you last looked at each list (this phone), for "since you last looked" and the dots on cards.
-  const [seen, setSeen] = useState<Seen | null>(() => loadSeen(spaceId, user.uid));
-  useEffect(() => {
-    if (!lists?.length || seen) return; // (an empty first snapshot may just be an empty cache)
-    // first run: everything that's already there counts as seen
-    const s = Object.fromEntries(lists.map((l) => [l.id, Date.now()]));
+  // First run on this phone: remember when, so changes made before it don't all count as new.
+  const [seen, setSeen] = useState<Seen>(() => {
+    const s = loadSeen(spaceId, user.uid) ?? { [FIRST_RUN]: Date.now() };
     saveSeen(spaceId, user.uid, s);
-    setSeen(s);
-  }, [lists]);
-  const markSeen = (listId: string) => setSeen((s) => { const n = { ...(s ?? {}), [listId]: Date.now() }; saveSeen(spaceId, user.uid, n); return n; });
+    return s;
+  });
+  const markSeen = (listId: string) => setSeen((s) => { const n = { ...s, [listId]: Date.now() }; saveSeen(spaceId, user.uid, n); return n; });
 
   // Android back button: close sheet → close list → leave tab → exit
   const stateRef = useRef({ sheet, openList, tab, openNudge, composeFor });
@@ -161,7 +159,7 @@ export function Main({ user, spaceId, onToast, update, onCheckUpdate }: {
       <main class="screen with-nav">
         {current ? (
           <ListDetail key={current.id} ctx={ctx} list={current} space={space} addInputRef={addInputRef} sync={sync}
-            activity={activity} seenAt={seen?.[current.id] ?? 0} onSeen={() => markSeen(current.id)}
+            activity={activity} seenAt={seen[current.id] ?? 0} onSeen={() => markSeen(current.id)}
             onBack={() => setOpenList(null)} onToast={onToast} offerUndo={offerUndo} onNudge={() => startNudge(current.id)} />
         ) : tab === 'home' ? (
           <Home ctx={ctx} lists={lists} space={space} sync={sync} seen={seen} onOpen={open} onNew={() => setSheet('new-list')} onBin={binList} />

@@ -1,0 +1,9 @@
+# Secret scan (CI). Firebase *client* API keys identify the app and are public by design (they ship
+# inside every copy of the app); access to data is controlled by firestore.rules, not by these keys.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Public Firebase client config and test fixtures"
+regexes = ['''AIzaSyBx1H5XI0VSoSlwUq_KypNXtFHVoxDh7tc''', '''AIzaSyCM0oPAld3bUXJVlv39xvOVB72YMxu8jqA''']
+paths = ['''tests/worker/nudge\.test\.mjs''']

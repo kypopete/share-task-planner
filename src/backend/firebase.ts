@@ -348,7 +348,13 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
         joinCode: code,
       });
       b.set(doc(db, 'users', user.uid), { username: user.username, spaceId }, { merge: true });
-      await b.commit();
+      try {
+        await b.commit();
+      } catch (e) {
+        // the code was right, so a refusal means both places are taken
+        if ((e as { code?: string }).code?.includes('permission-denied')) throw new Error('SPACE_FULL');
+        throw e;
+      }
     },
 
     onSpace(spaceId, cb) {

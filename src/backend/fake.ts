@@ -101,6 +101,8 @@ export function createFakeBackend(): Backend {
       const code = raw.trim().toUpperCase();
       const sid = load().invites[code];
       if (!sid) throw new Error('BAD_CODE');
+      const members = load().spaces[sid].members;
+      if (!members.includes(user.uid) && members.length >= 2) throw new Error('SPACE_FULL');
       mutate((db) => {
         const s = db.spaces[sid];
         if (!s.members.includes(user.uid)) s.members.push(user.uid);

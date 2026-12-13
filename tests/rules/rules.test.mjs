@@ -49,6 +49,9 @@ test('joining needs the right invite code and only adds yourself', async () => {
   await assertFails(updateDoc(doc(sam, 'spaces/s1'), { members: ['sam'], 'memberNames.sam': 'sam', joinCode: 'ABC234' }));
   await assertSucceeds(updateDoc(doc(sam, 'spaces/s1'), { members: arrayUnion('sam'), 'memberNames.sam': 'sam', joinCode: 'ABC234' }));
   await assertSucceeds(getDoc(doc(sam, 'spaces/s1/lists/l1')));
+  // two people: a third, even with the right code, can't join or read anything
+  await assertFails(updateDoc(doc(as('eve'), 'spaces/s1'), { members: arrayUnion('eve'), 'memberNames.eve': 'eve', joinCode: 'ABC234' }));
+  await assertFails(getDoc(doc(as('eve'), 'spaces/s1/lists/l1')));
   await assertSucceeds(updateDoc(doc(sam, 'spaces/s1/lists/l1/items/i1'), { text: 'Milk', done: true }));
 });
 

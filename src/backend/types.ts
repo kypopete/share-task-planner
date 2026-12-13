@@ -187,6 +187,7 @@ export function friendlyError(e: unknown): string {
   if (code.includes('weak-password') || msg.includes('WEAK_PASSWORD')) return 'Password needs at least 6 characters.';
   if (code.includes('network-request-failed')) return 'No connection. Try again when you are online.';
   if (msg.includes('BAD_CODE')) return 'That invite code didn’t work.';
+  if (msg.includes('SPACE_FULL')) return 'That space already has its two people, so nobody else can join it.';
   if (code.includes('popup-closed') || code.includes('cancelled-popup')) return '';
   if (msg.startsWith('GOOGLE_CANCELLED')) return '';
   if (msg.startsWith('GOOGLE_NOT_REGISTERED')) return 'Google doesn’t recognise this build of the app: check the package name and SHA-1 on the Android OAuth client in Google Cloud.';

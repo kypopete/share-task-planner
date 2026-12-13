@@ -50,6 +50,15 @@ jobs:
             test-results/
             playwright-report/
 
+  secrets:
+    name: Secret scan (the repo is public)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: gitleaks/gitleaks-action@v2
+        env: { GITHUB_TOKEN: "${{ github.token }}" }
+
   android:
     name: APK on Android emulator (synced with a 2nd device)
     runs-on: ubuntu-latest
@@ -200,7 +209,7 @@ jobs:
 
   release:
     name: Publish release (only if every test passed)
-    needs: [web, android, build-release]
+    needs: [web, android, build-release, secrets]
     if: needs.build-release.outputs.ok == '1'
     runs-on: ubuntu-latest
     permissions: { contents: write }

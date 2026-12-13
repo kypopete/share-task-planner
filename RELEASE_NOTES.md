@@ -5,5 +5,6 @@ New
 - "Since you last looked": opening a list shows what the other person added, ticked, removed or changed while you were away, and tags those items new or changed. Lists with changes get a dot on the home screen
 
 Improved
+- Privacy: once you've both joined, your space is closed. Nobody else can get in, even with the old invite code
 - Offline: the home pill and the list show when this phone last synced, and Settings shows whether your lists are up to date
 - Reminder notifications use the app's own icon

@@ -65,6 +65,14 @@ appear in the in-app Inbox):
 
 CI deploys the worker with each release (after all tests pass) and builds its address into the app.
 
+## Privacy (public repo)
+
+Nothing in this repo is private: lists live only in Firestore, and `firestore.rules` lets only the
+members of a space read or change it. A space holds two people; once both have joined, the invite code
+stops working. The Firebase API keys in `src/firebase-config.ts` and `google-services.json` identify the
+app and are public by design. Real secrets (signing keystore, service-account key, Cloudflare token) live
+only in GitHub secrets; `.gitignore` blocks the usual secret files and CI runs a secret scan on every push.
+
 ## Secrets
 
 The release job needs two repository secrets: `KEYSTORE_B64` (base64 of the signing keystore) and `KEYSTORE_PASSWORD`. **Keep a backup of the keystore.** Android only installs an update if it is signed with the same key, so a lost key means uninstalling and reinstalling the app.

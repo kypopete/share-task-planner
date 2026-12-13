@@ -64,6 +64,8 @@ test('two people share, edit and complete the same lists', async ({ browser }) =
   await sam.getByTestId('join-space').click();
   await expect(sam.getByRole('heading', { name: 'Lists' })).toBeVisible();
   await expect(pete.getByTestId('people')).toContainText(SAM);
+  await expect(pete.getByTestId('space-full')).toBeVisible(); // both in: the invite code is gone
+  await expect(pete.getByTestId('invite-code')).toHaveCount(0);
   await shot(pete, '04-sharing');
 
   // ── Pete creates a list and items ──
@@ -175,18 +177,21 @@ test('two people share, edit and complete the same lists', async ({ browser }) =
   await gina.getByTestId('choose-submit').click();
   await expect(gina.getByTestId('create-space')).toBeVisible();
   await expect(gina.getByRole('heading', { name: `Hi ${GINA}` })).toBeVisible();
-  // she can join Pete's space like anyone else
+  // Pete's space already has its two people: even with the right code, she can't get in
   await gina.getByTestId('join-code').fill(code);
   await gina.getByTestId('join-space').click();
-  await expect(card(gina, 'Shopping')).toBeVisible();
+  await expect(gina.getByTestId('toast')).toContainText('two people');
   await pete.getByTestId('nav-people').click();
-  await expect(pete.getByTestId('people')).toContainText(GINA);
+  await expect(pete.getByTestId('people')).not.toContainText(GINA);
+  await gina.getByTestId('space-name').fill('Gina home');
+  await gina.getByTestId('create-space').click();
+  await expect(gina.getByRole('heading', { name: 'Lists' })).toBeVisible();
   // signing in with Google again goes straight in (no username prompt)
   await gina.getByTestId('nav-gear').click();
   await expect(gina.getByTestId('me')).toHaveText(GINA);
   await gina.getByTestId('sign-out').click();
   await gina.getByTestId('google-btn').click();
-  await expect(card(gina, 'Shopping')).toBeVisible();
+  await expect(gina.getByRole('heading', { name: 'Lists' })).toBeVisible();
 
   // a password sign-up can't take a Google user's username either
   const fourth = await phone(browser);

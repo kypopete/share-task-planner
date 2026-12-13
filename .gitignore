@@ -10,3 +10,13 @@ emulators.log
 preview.log
 *-debug.log
 worker/public/
+
+# Never commit secrets (the keystore, service-account keys, tokens) — they belong in GitHub secrets
+*.p12
+*.pem
+*.key
+.env*
+.dev.vars
+service-account*.json
+*-firebase-adminsdk-*.json
+secrets/

@@ -26,12 +26,18 @@ export function Share({ space, user, onToast }: { space: Space | null; user: Ses
       <section class="card grad-indigo">
         <span class="label">Space</span>
         <button class="space-name" onClick={() => setRenaming(true)}>{space.name} <Icon name="pen" /></button>
-        <span class="label">Invite code</span>
-        <div class="code-row">
-          <span class="invite" data-testid="invite-code">{space.inviteCode}</span>
-          <button class="btn light sm" onClick={copy}>Copy</button>
-        </div>
-        <p class="lc-meta">The other person creates an account, picks “Join with a code” and types this in.</p>
+        {space.members.length < 2 ? (
+          <>
+            <span class="label">Invite code</span>
+            <div class="code-row">
+              <span class="invite" data-testid="invite-code">{space.inviteCode}</span>
+              <button class="btn light sm" onClick={copy}>Copy</button>
+            </div>
+            <p class="lc-meta">The other person creates an account, picks “Join with a code” and types this in.</p>
+          </>
+        ) : (
+          <p class="lc-meta" data-testid="space-full">🔒 You’re both in, so the space is closed: nobody else can join, even with the old invite code.</p>
+        )}
       </section>
       <h2 class="section-h">People</h2>
       <ul class="people" data-testid="people">

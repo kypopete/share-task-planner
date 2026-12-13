@@ -54,14 +54,15 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
           && shortText(request.resource.data.name, 60))
         ||
-        // a non-member may add only themselves, and only with the space's invite code
+        // a non-member may add only themselves, only with the space's invite code, and only while
+        // the space has room (it's for two people: once you've both joined, nobody else can)
         (!(me() in resource.data.members)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberNames', 'joinCode'])
           && request.resource.data.members.hasAll(resource.data.members)
           && request.resource.data.members.removeAll(resource.data.members) == [me()]
           && request.resource.data.memberNames.diff(resource.data.memberNames).affectedKeys().hasOnly([me()])
           && request.resource.data.joinCode == resource.data.inviteCode
-          && request.resource.data.members.size() <= 10)
+          && request.resource.data.members.size() <= 2)
       );
 
       // Who did what, for the Activity tab. Append-only: nobody can edit or delete history.

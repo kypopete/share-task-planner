@@ -10,7 +10,7 @@ for i in $(seq 1 60); do
   adb shell "ping -c 1 -W 2 10.0.2.2" >/dev/null 2>&1 && break
   echo "waiting for emulator network ($i)"; sleep 3
 done
-sleep 5
+sleep 2
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0

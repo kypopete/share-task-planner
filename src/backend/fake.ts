@@ -255,7 +255,7 @@ export function createFakeBackend(): Backend {
     },
     repairCounts() { /* fake backend recounts exactly on every write */ },
     onActivity(spaceId, cb) {
-      return sub(() => { const db = load(); cb(isMember(db, spaceId) ? (db.activity?.[spaceId] ?? []).slice(0, 80) : []); });
+      return sub(() => { const db = load(); cb(isMember(db, spaceId) ? (db.activity?.[spaceId] ?? []).slice(0, 300) : []); });
     },
     sendNudge(c, list, message) {
       const nid = 'n_' + id();
@@ -286,7 +286,7 @@ export function createFakeBackend(): Backend {
 
 function log(db: DB, c: Ctx, list: ListRef, type: ActivityType, text = '') {
   (db.activity[c.spaceId] ??= []).unshift({ id: 'a_' + Math.random().toString(36).slice(2, 10), type, by: c.user.username, at: Date.now(), listId: list.id, listName: list.name, text });
-  db.activity[c.spaceId].length = Math.min(db.activity[c.spaceId].length, 200);
+  db.activity[c.spaceId].length = Math.min(db.activity[c.spaceId].length, 400);
 }
 
 function restoreReminders(db: DB, c: Ctx, list: ListRef, items: Item[]) {

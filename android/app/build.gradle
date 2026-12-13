@@ -16,12 +16,18 @@ android {
         // CI sets these: VERSION_CODE = GitHub run number, APP_VERSION = 1.0.<run number>
         versionCode((System.getenv("VERSION_CODE") ?: "1") as int)
         versionName(System.getenv("APP_VERSION") ?: "1.0.0-dev")
+        // The only host (besides GitHub) the in-app updater will download from: this app's own worker.
+        def workerUrl = System.getenv("VITE_WORKER_URL") ?: ""
+        buildConfigField "String", "UPDATE_HOST", "\"${workerUrl ? new URI(workerUrl).host : ''}\""
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
+    }
+    buildFeatures {
+        buildConfig = true
     }
     signingConfigs {
         release {

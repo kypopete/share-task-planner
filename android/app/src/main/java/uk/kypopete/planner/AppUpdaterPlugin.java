@@ -69,13 +69,13 @@ public class AppUpdaterPlugin extends Plugin {
         }).start();
     }
 
-    /** Updates come from GitHub Releases or from the app's own Cloudflare Worker (private repo). */
+    /** Updates come from GitHub Releases or from this app's own Cloudflare Worker (host fixed at build time). */
     private static boolean trusted(String url) {
         if (url == null) return false;
         if (url.startsWith("https://github.com/")) return true;
         try {
             URL u = new URL(url);
-            return "https".equals(u.getProtocol()) && u.getHost().startsWith("planner-nudge.") && u.getHost().endsWith(".workers.dev");
+            return "https".equals(u.getProtocol()) && !BuildConfig.UPDATE_HOST.isEmpty() && BuildConfig.UPDATE_HOST.equalsIgnoreCase(u.getHost());
         } catch (IOException e) {
             return false;
         }

@@ -561,7 +561,7 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
     },
 
     onActivity(spaceId, cb) {
-      return listen<QuerySnapshot>(query(collection(db, 'spaces', spaceId, 'activity'), orderBy('at', 'desc'), limit(80)), (s) => {
+      return listen<QuerySnapshot>(query(collection(db, 'spaces', spaceId, 'activity'), orderBy('at', 'desc'), limit(300)), (s) => {
         cb(s.docs.map((d) => {
           const x = d.data({ serverTimestamps: 'estimate' });
           return { id: d.id, type: x.type, by: x.by, at: toMs(x.at), listId: x.listId, listName: x.listName, text: x.text ?? '' } satisfies Activity;

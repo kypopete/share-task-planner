@@ -90,9 +90,9 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          # The repo is private, so phones get updates from the app's Cloudflare Worker
-          url=$(.github/scripts/worker-url.sh)
-          echo "url=$url" >> "$GITHUB_OUTPUT"
+          # Phones get updates from the app's Cloudflare Worker
+          .github/scripts/cloudflare.sh
+          url=$(sed -n 's/^url=//p' "$GITHUB_OUTPUT" | tail -1)
           if [ -n "$url" ] && curl -fsS "$url/updates/version.json"; then echo "expect=1" >> "$GITHUB_OUTPUT"; else echo "expect=0" >> "$GITHUB_OUTPUT"; fi
       - name: Build second-device web app (desktop browser → emulators on 127.0.0.1)
         run: npx vite build --outDir dist-host
@@ -155,7 +155,7 @@ jobs:
         id: cfg
         run: |
           prev=$(git tag --list 'v*' --sort=-v:refname | head -1)
-          if [ -n "$prev" ] && git diff --quiet "$prev" HEAD -- src android/app worker index.html package.json package-lock.json vite.config.ts capacitor.config.ts RELEASE_NOTES.md; then
+          if [ -n "$prev" ] && git diff --quiet "$prev" HEAD -- src android/app worker .github/scripts index.html package.json package-lock.json vite.config.ts capacitor.config.ts RELEASE_NOTES.md; then
             echo "::notice::No app changes since $prev (only tests/CI), so no new release."
             echo "ok=0" >> "$GITHUB_OUTPUT"
           elif grep -q REPLACE_ME src/firebase-config.ts; then
@@ -177,7 +177,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: echo "url=$(.github/scripts/worker-url.sh)" >> "$GITHUB_OUTPUT"
+        run: .github/scripts/cloudflare.sh
       - name: Build signed release APK
         if: steps.cfg.outputs.ok == '1'
         env:
@@ -233,7 +233,8 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           TAG: v1.0.${{ github.run_number }}
         run: |
-          url=$(.github/scripts/worker-url.sh)
+          GITHUB_OUTPUT=cf.txt .github/scripts/cloudflare.sh
+          url=$(sed -n 's/^url=//p' cf.txt); export CLOUDFLARE_ACCOUNT_ID=$(sed -n 's/^account=//p' cf.txt)
           if [ -z "$url" ]; then echo "::warning::Cloudflare isn't set up: phones won't see this update in the app while the repo is private."; exit 0; fi
           v=${TAG#v}
           mkdir -p worker/public/updates

@@ -91,14 +91,15 @@ export async function verifyIdToken(jwt, project) {
 }
 
 // ── Google access token from the service account (cached ~50 min) ──
+const SCOPES = 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging';
 let cached = null;
-export async function accessToken(sa) {
-  if (cached && cached.exp > Date.now() + 60_000) return cached.token;
+export async function accessToken(sa, scope = SCOPES) {
+  if (cached && cached.scope === scope && cached.exp > Date.now() + 60_000) return cached.token;
   const now = Math.floor(Date.now() / 1000);
   const head = b64urlEncode(utf8(JSON.stringify({ alg: 'RS256', typ: 'JWT' })));
   const claim = b64urlEncode(utf8(JSON.stringify({
     iss: sa.client_email, aud: sa.token_uri ?? 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600,
-    scope: 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging',
+    scope,
   })));
   const der = b64url(sa.private_key.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '').replace(/\+/g, '-').replace(/\//g, '_'));
   const key = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
@@ -109,7 +110,7 @@ export async function accessToken(sa) {
   });
   if (!r.ok) throw new Error(`token exchange failed ${r.status} ${await r.text()}`);
   const t = await r.json();
-  cached = { token: t.access_token, exp: Date.now() + t.expires_in * 1000 };
+  cached = { token: t.access_token, scope, exp: Date.now() + t.expires_in * 1000 };
   return cached.token;
 }
 export const _resetCaches = () => { jwks = null; cached = null; };

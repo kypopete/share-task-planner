@@ -224,10 +224,8 @@ jobs:
         env: { FIREBASE_SERVICE_ACCOUNT: "${{ secrets.FIREBASE_SERVICE_ACCOUNT }}" }
         run: |
           if [ -z "$FIREBASE_SERVICE_ACCOUNT" ]; then echo "::warning::Set FIREBASE_SERVICE_ACCOUNT to publish firestore.rules automatically (or paste them into the Firebase console)."; exit 0; fi
-          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/sa.json"
-          GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json" npx -y $FIREBASE_TOOLS deploy --only firestore:rules --project share-task-planner --non-interactive \
+          node scripts/deploy-rules.mjs \
             || echo "::warning::Couldn't publish the rules automatically: paste firestore.rules into Firebase console → Firestore → Rules."
-          rm -f "$RUNNER_TEMP/sa.json"
       - name: Deploy the worker with this update (nudge push + update downloads)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

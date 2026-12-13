@@ -73,7 +73,9 @@ export function Num({ value, class: cls = '', label }: { value: number; class?: 
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
   }, [value]);
-  return <span class={`num ${cls}`} role="img" aria-label={label ?? String(value)}>{shown}</span>;
+  // longer numbers get a smaller size so they always fit (d3 = 3 digits, d4 = 4+)
+  const digits = String(Math.max(shown, value)).length;
+  return <span class={`num ${cls} ${digits >= 4 ? 'd4' : digits === 3 ? 'd3' : ''}`} role="img" aria-label={label ?? String(value)}>{shown}</span>;
 }
 
 /** Thin rounded progress bar that fills smoothly. */

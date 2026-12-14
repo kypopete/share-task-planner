@@ -90,7 +90,7 @@ test('usernames: claim first, never steal, never rename', async () => {
   await assertFails(setDoc(doc(as('g1'), 'usernames/sam'), { uid: 'g1' }));
 });
 
-test('activity: members append as themselves; history can't be edited; outsiders see nothing', async () => {
+test("activity: members append as themselves; history can't be edited; outsiders see nothing", async () => {
   await makeSpace();
   const pete = as('pete');
   const entry = { type: 'item_done', by: 'pete', at: serverTimestamp(), listId: 'l1', listName: 'Groceries', text: 'Milk' };

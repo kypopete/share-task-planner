@@ -90,15 +90,17 @@ test('usernames: claim first, never steal, never rename', async () => {
   await assertFails(setDoc(doc(as('g1'), 'usernames/sam'), { uid: 'g1' }));
 });
 
-test('activity: members append as themselves; history is read-only; outsiders see nothing', async () => {
+test('activity: members append as themselves; history can't be edited; outsiders see nothing', async () => {
   await makeSpace();
   const pete = as('pete');
   const entry = { type: 'item_done', by: 'pete', at: serverTimestamp(), listId: 'l1', listName: 'Groceries', text: 'Milk' };
   const ref = await assertSucceeds(addDoc(collection(pete, 'spaces/s1/activity'), entry));
   await assertFails(addDoc(collection(pete, 'spaces/s1/activity'), { ...entry, by: 'sam' })); // can't pretend to be sam
   await assertFails(updateDoc(doc(pete, `spaces/s1/activity/${ref.id}`), { text: 'Eggs' }));
-  await assertFails(deleteDoc(doc(pete, `spaces/s1/activity/${ref.id}`)));
   await assertFails(getDoc(doc(as('eve'), `spaces/s1/activity/${ref.id}`)));
+  await assertFails(deleteDoc(doc(as('eve'), `spaces/s1/activity/${ref.id}`)));
+  // a member can delete it (that's how deleting a whole space clears its history)
+  await assertSucceeds(deleteDoc(doc(pete, `spaces/s1/activity/${ref.id}`)));
   await assertFails(addDoc(collection(as('eve'), 'spaces/s1/activity'), { ...entry, by: 'eve' }));
 });
 

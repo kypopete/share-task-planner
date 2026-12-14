@@ -7,7 +7,7 @@ interface DB {
   accounts: Record<string, { uid: string; password: string }>;
   users: Record<string, { username: string; spaceId: string | null }>;
   invites: Record<string, string>;
-  spaces: Record<string, Omit<Space, 'id'>>;
+  spaces: Record<string, Omit<Space, 'id' | 'icon' | 'color'> & Partial<Pick<Space, 'icon' | 'color'>>>;
   lists: Record<string, Record<string, Omit<TaskList, 'id'>>>;
   items: Record<string, Record<string, Omit<Item, 'id'>>>;
   activity: Record<string, Activity[]>;
@@ -87,11 +87,11 @@ export function createFakeBackend(): Backend {
     onProfile(uid, cb) { return sub(() => cb(load().users[uid] ?? null)); },
     onSyncState(cb) { cb({ online: true, pending: 0, lastSynced: Date.now() }); return () => {}; },
 
-    async createSpace(user, name) {
+    async createSpace(user, name, look = { icon: '🏠', color: 3 }) {
       const sid = 's_' + id();
       const code = makeInviteCode();
       mutate((db) => {
-        db.spaces[sid] = { name: name.trim() || 'Our plans', ownerId: user.uid, members: [user.uid], memberNames: { [user.uid]: user.username }, inviteCode: code };
+        db.spaces[sid] = { name: name.trim() || 'Our plans', ownerId: user.uid, members: [user.uid], memberNames: { [user.uid]: user.username }, inviteCode: code, icon: look.icon, color: look.color };
         db.invites[code] = sid;
         db.users[user.uid] = { username: user.username, spaceId: sid };
       });
@@ -111,9 +111,28 @@ export function createFakeBackend(): Backend {
       });
     },
     onSpace(spaceId, cb) {
-      return sub(() => { const db = load(); cb(isMember(db, spaceId) ? { id: spaceId, ...db.spaces[spaceId] } : null); });
+      return sub(() => { const db = load(); cb(isMember(db, spaceId) ? { id: spaceId, icon: '🏠', color: 3, ...db.spaces[spaceId] } : null); });
     },
-    async renameSpace(spaceId, name) { mutate((db) => { if (isMember(db, spaceId)) db.spaces[spaceId].name = name.trim(); }); },
+    onSpaces(uid, cb) {
+      return sub(() => {
+        const db = load();
+        cb(Object.entries(db.spaces).filter(([, s]) => s.members.includes(uid)).map(([k, s]) => ({ id: k, icon: '🏠', color: 3, ...s })).sort((a, b) => a.name.localeCompare(b.name)), true);
+      });
+    },
+    async switchSpace(user, spaceId) { mutate((db) => { db.users[user.uid] = { username: user.username, spaceId }; }); },
+    async countLists(spaceId) { return Object.keys(load().lists[spaceId] ?? {}).length; },
+    async deleteSpace(user, space, next) {
+      await delay();
+      mutate((db) => {
+        if (!isMember(db, space.id)) return;
+        for (const lid of Object.keys(db.lists[space.id] ?? {})) delete db.items[lid];
+        delete db.lists[space.id]; delete db.activity[space.id]; delete db.reminders[space.id]; delete db.nudges[space.id];
+        delete db.invites[space.inviteCode];
+        delete db.spaces[space.id];
+        db.users[user.uid] = { username: user.username, spaceId: next };
+      });
+    },
+    async updateSpace(spaceId, look) { mutate((db) => { if (isMember(db, spaceId)) Object.assign(db.spaces[spaceId], { name: look.name.trim(), icon: look.icon, color: look.color }); }); },
 
     onLists(spaceId, cb) {
       return sub(() => {

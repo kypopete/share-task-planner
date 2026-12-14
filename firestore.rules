@@ -35,6 +35,7 @@ service cloud.firestore {
     // Invite code → space id. Anyone signed in may look up a code they know; codes can't be listed.
     match /invites/{code} {
       allow get: if signedIn();
+      allow delete: if signedIn() && me() in get(spacePath(resource.data.spaceId)).data.members;
       allow create: if signedIn()
         && request.resource.data.keys().hasOnly(['spaceId'])
         && me() in getAfter(spacePath(request.resource.data.spaceId)).data.members;
@@ -42,6 +43,8 @@ service cloud.firestore {
 
     match /spaces/{spaceId} {
       allow read: if signedIn() && me() in resource.data.members;
+      // a member may delete the whole space (the app asks them to type its name first)
+      allow delete: if signedIn() && me() in resource.data.members;
 
       allow create: if signedIn()
         && request.resource.data.ownerId == me()
@@ -49,10 +52,12 @@ service cloud.firestore {
         && shortText(request.resource.data.name, 60);
 
       allow update: if signedIn() && (
-        // members may rename the space
+        // members may rename, re-icon and recolour the space
         (me() in resource.data.members
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
-          && shortText(request.resource.data.name, 60))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'icon', 'color'])
+          && shortText(request.resource.data.name, 60)
+          && request.resource.data.get('icon', '') is string && request.resource.data.get('icon', '').size() <= 16
+          && request.resource.data.get('color', 0) is int)
         ||
         // a non-member may add only themselves, only with the space's invite code, and only while
         // the space has room (it's for two people: once you've both joined, nobody else can)
@@ -65,9 +70,9 @@ service cloud.firestore {
           && request.resource.data.members.size() <= 2)
       );
 
-      // Who did what, for the Activity tab. Append-only: nobody can edit or delete history.
+      // Who did what, for the Activity tab. Nobody can edit history; it goes when the space does.
       match /activity/{entryId} {
-        allow read: if isMember(spaceId);
+        allow read, delete: if isMember(spaceId);
         allow create: if isMember(spaceId)
           && request.resource.data.keys().hasOnly(['type', 'by', 'at', 'listId', 'listName', 'text'])
           && request.resource.data.by == get(spacePath(spaceId)).data.memberNames[me()]
@@ -85,7 +90,7 @@ service cloud.firestore {
       // Nudges: a member pokes the others about a list. Only the reader list can change afterwards
       // (each member adds themselves when they open it); the push worker uses an admin key.
       match /nudges/{nudgeId} {
-        allow read: if isMember(spaceId);
+        allow read, delete: if isMember(spaceId);
         allow create: if isMember(spaceId)
           && request.resource.data.keys().hasOnly(['from', 'fromUid', 'listId', 'listName', 'left', 'message', 'at', 'readBy', 'pushed'])
           && request.resource.data.fromUid == me()

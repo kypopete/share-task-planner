@@ -126,12 +126,12 @@ export function Splash() {
   return <div class="splash"><span class="pulse"><Logo size={64} /></span></div>;
 }
 
-export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ComponentChildren }) {
+export function Sheet({ title, onClose, children, danger = false }: { title: string; onClose: () => void; children: ComponentChildren; danger?: boolean }) {
   return (
-    <div class="sheet-wrap" onClick={onClose}>
-      <div class="sheet" role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
+    <div class={`sheet-wrap ${danger ? 'danger' : ''}`} onClick={onClose}>
+      <div class={`sheet ${danger ? 'danger' : ''}`} role={danger ? 'alertdialog' : 'dialog'} aria-label={title} onClick={(e) => e.stopPropagation()}>
         <i class="grabber" />
-        <h2>{title}</h2>
+        {title && <h2>{title}</h2>}
         {children}
       </div>
     </div>
@@ -155,12 +155,14 @@ export function NameSheet({ title, initial, cta, onSubmit, onClose }: { title: s
 export const LIST_ICONS = ['📝', '🛒', '🧳', '🏠', '🎄', '🎁', '🔧', '🧹', '📚', '💊', '🐶', '🍳', '🌱', '✈️', '💼', '🎉'];
 
 /** New list / Edit list: name, icon and colour (all synced to both phones). */
-export function ListSheet({ title, cta, initial, onSubmit, onClose }: {
+/** Name, icon and colour for a list (plus end date and priorities) or a space (`space`: look only). */
+export function ListSheet({ title, cta, initial, onSubmit, onClose, space = false, placeholder = 'e.g. Weekend jobs', children }: {
   title: string; cta: string; initial?: ListLook; onSubmit: (look: ListLook) => void; onClose: () => void;
+  space?: boolean; placeholder?: string; children?: ComponentChildren;
 }) {
   const [name, setName] = useState(initial?.name ?? '');
   const [color, setColor] = useState(initial?.color ?? 0);
-  const [icon, setIcon] = useState(initial?.icon || LIST_ICONS[0]);
+  const [icon, setIcon] = useState(initial?.icon || (space ? '🏠' : LIST_ICONS[0]));
   const [dueAt, setDueAt] = useState<number | null>(initial?.dueAt ?? null);
   const [priorities, setPriorities] = useState(!!initial?.priorities);
   const inDays = (n: number) => startOfDay(Date.now() + n * 864e5);
@@ -168,10 +170,10 @@ export function ListSheet({ title, cta, initial, onSubmit, onClose }: {
   useEffect(() => { ref.current?.focus(); if (initial) ref.current?.select(); }, []);
   return (
     <Sheet title={title} onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) onSubmit({ name, color, icon, dueAt, priorities }); }}>
+      <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) onSubmit(space ? { name, color, icon } : { name, color, icon, dueAt, priorities }); }}>
         <div class="name-row">
           <span class={`icon-tile grad-${GRADIENTS[color % GRADIENTS.length]}`} aria-hidden="true">{icon}</span>
-          <input ref={ref} class="sheet-input" data-testid="new-list-name" placeholder="e.g. Weekend jobs" value={name} maxLength={60}
+          <input ref={ref} class="sheet-input" data-testid="new-list-name" placeholder={placeholder} value={name} maxLength={60}
             onInput={(e) => setName((e.target as HTMLInputElement).value)} />
         </div>
         <div class="icons" role="radiogroup" aria-label="Icon">
@@ -185,7 +187,7 @@ export function ListSheet({ title, cta, initial, onSubmit, onClose }: {
             <button type="button" key={g} role="radio" aria-checked={color === i} aria-label={g} class={`swatch grad-${g} ${color === i ? 'on' : ''}`} onClick={() => setColor(i)} />
           ))}
         </div>
-        <div class="opt-block">
+        {!space && <><div class="opt-block">
           <div class="opt-head"><Icon name="calendar" /><span>End date</span>
             {dueAt != null && <button type="button" class="link-btn" onClick={() => setDueAt(null)} data-testid="due-clear">Remove</button>}</div>
           <div class="chips">
@@ -201,9 +203,10 @@ export function ListSheet({ title, cta, initial, onSubmit, onClose }: {
           <span><span class="opt-head"><Icon name="flag" /><span>Priorities</span></span>
             <small class="muted">Sort tasks into High, Normal and Low</small></span>
           <input type="checkbox" class="switch" checked={priorities} onChange={(e) => setPriorities((e.target as HTMLInputElement).checked)} data-testid="priorities-toggle" />
-        </label>
+        </label></>}
         <button class="btn primary" type="submit" disabled={!name.trim()} data-testid="create-list">{cta}</button>
       </form>
+      {children}
     </Sheet>
   );
 }

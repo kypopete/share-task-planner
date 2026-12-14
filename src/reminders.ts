@@ -42,7 +42,7 @@ export async function syncReminders(reminders: Reminder[]) {
         // and wait for the user on every sync. A to-do nudge can be a few minutes late.
         isExactNotification: false,
         smallIcon: 'ic_stat_planner',
-        extra: { listId: r.listId },
+        extra: { listId: r.listId, spaceId: r.spaceId },
       })),
     });
     console.info(`[reminders] scheduled ${result.notifications.length}`);

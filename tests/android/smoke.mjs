@@ -66,6 +66,7 @@ await phone.getByTestId('auth-submit').click();
 await phone.getByTestId('create-space').click();
 await phone.getByRole('heading', { name: 'Lists' }).waitFor(T);
 await phone.getByTestId('nav-people').click();
+await phone.getByTestId('invite-show').click();
 const code = (await phone.getByTestId('invite-code').innerText()).trim();
 console.log('invite code', code);
 

@@ -53,6 +53,9 @@ test('two people share, edit and complete the same lists', async ({ browser }) =
   await shot(pete, '03-home-empty');
 
   await pete.getByTestId('nav-people').click();
+
+  await pete.getByTestId('invite-show').click();
+
   const code = (await pete.getByTestId('invite-code').innerText()).trim();
   expect(code).toMatch(/^[A-Z2-9]{6}$/);
 
@@ -69,6 +72,7 @@ test('two people share, edit and complete the same lists', async ({ browser }) =
   await shot(pete, '04-sharing');
 
   // ── Pete creates a list and items ──
+  await pete.getByTestId('nav-home').click();
   await pete.getByTestId('fab').click();
   await pete.getByTestId('new-list-name').fill('Groceries');
   await shot(pete, '05-new-list-sheet');

@@ -4,7 +4,7 @@ import { Capacitor } from '@capacitor/core';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { PUSH_ENABLED } from './push-config';
 
-export interface NudgeTap { nudgeId?: string; listId?: string }
+export interface NudgeTap { nudgeId?: string; listId?: string; spaceId?: string }
 
 export function initPush(onToken: (token: string) => void, onTap: (t: NudgeTap) => void): () => void {
   if (!PUSH_ENABLED || !Capacitor.isNativePlatform()) return () => {};

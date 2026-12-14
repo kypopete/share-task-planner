@@ -72,7 +72,7 @@ test('pushes to the other member only, drops dead tokens, marks the nudge pushed
   assert.deepEqual(pushes.map((m) => m.token).sort(), ['tok-gone', 'tok-pete']);
   assert.equal(pushes[0].notification.title, '👋 sam nudged you');
   assert.equal(pushes[0].notification.body, 'Shopping · 3 left to do · tap to read the message');
-  assert.deepEqual(pushes[0].data, { nudgeId: 'n1', listId: 'l1' });
+  assert.deepEqual(pushes[0].data, { nudgeId: 'n1', listId: 'l1', spaceId: 's1' });
   assert.equal(docs['spaces/s1/devices/tok-gone'], undefined);
   assert.deepEqual(docs['spaces/s1/nudges/n1'].pushed, { booleanValue: true });
   // a retry doesn't push twice

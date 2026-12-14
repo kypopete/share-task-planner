@@ -56,7 +56,7 @@ async function handle(req, env) {
       body: JSON.stringify({ message: {
         token: d.id,
         notification: { title, body },
-        data: { nudgeId, listId: String(nudge.listId ?? '') },
+        data: { nudgeId, listId: String(nudge.listId ?? ''), spaceId },
         android: { priority: 'high', notification: { channel_id: 'nudges', tag: nudgeId, icon: 'ic_stat_planner', color: '#5FE3C7' } },
       } }),
     });

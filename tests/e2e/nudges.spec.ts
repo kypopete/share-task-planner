@@ -54,6 +54,7 @@ test('priority panels, what changed, and nudges between two phones', async ({ br
   await pete.getByTestId('create-space').click();
   await expect(pete.getByRole('heading', { name: 'Lists' })).toBeVisible();
   await pete.getByTestId('nav-people').click();
+  await pete.getByTestId('invite-show').click();
   const code = (await pete.getByTestId('invite-code').innerText()).trim();
   await signUp(sam, SAM);
   await sam.getByTestId('join-code').fill(code);

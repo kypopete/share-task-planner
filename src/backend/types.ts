@@ -17,6 +17,9 @@ export interface Space {
   members: string[];
   memberNames: Record<string, string>;
   inviteCode: string;
+  /** Emoji and gradient for the space's panel. */
+  icon: string;
+  color: number;
 }
 
 export interface TaskList {
@@ -103,6 +106,8 @@ export interface Reminder {
   text: string;
   at: number;
   by: string;
+  /** Which space it's from (filled in by the app when it merges every space's reminders). */
+  spaceId?: string;
 }
 
 export interface SyncState {
@@ -134,10 +139,20 @@ export interface Backend {
   onProfile(uid: string, cb: (p: Profile | null) => void): Unsub;
   onSyncState(cb: (s: SyncState) => void): Unsub;
 
-  createSpace(user: SessionUser, name: string): Promise<void>;
+  /** Creates a space and makes it your current one. */
+  createSpace(user: SessionUser, name: string, look?: { icon: string; color: number }): Promise<void>;
   joinSpace(user: SessionUser, code: string): Promise<void>;
   onSpace(spaceId: string, cb: (s: Space | null) => void): Unsub;
-  renameSpace(spaceId: string, name: string): Promise<void>;
+  /** Every space you're in. `confirmed` is false while the list may still be stale (from cache). */
+  onSpaces(uid: string, cb: (spaces: Space[], confirmed: boolean) => void): Unsub;
+  /** Make another of your spaces the current one (or null: none left). */
+  switchSpace(user: SessionUser, spaceId: string | null): Promise<void>;
+  /** Delete a space and everything in it, for every member. Needs a connection. */
+  deleteSpace(user: SessionUser, space: Space, next: string | null): Promise<void>;
+  /** How many lists a space has (null if unknown, e.g. offline). */
+  countLists(spaceId: string): Promise<number | null>;
+  /** Rename / re-icon / recolour a space. */
+  updateSpace(spaceId: string, look: { name: string; icon: string; color: number }): Promise<void>;
 
   onLists(spaceId: string, cb: (lists: TaskList[]) => void): Unsub;
   createList(c: Ctx, look: ListLook): string;

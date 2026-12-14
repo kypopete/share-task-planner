@@ -80,6 +80,7 @@ test('swipe, reorder, undo, untick all, activity and reminders across two phones
   await expect(pete.getByRole('heading', { name: 'Lists' })).toBeVisible();
   await expect(pete.getByTestId('live')).toHaveText('Live');
   await pete.getByTestId('nav-people').click();
+  await pete.getByTestId('invite-show').click();
   const code = (await pete.getByTestId('invite-code').innerText()).trim();
   await signUp(sam, SAM);
   await sam.getByTestId('join-code').fill(code);

@@ -14,9 +14,9 @@ export function SyncPill({ sync }: { sync: SyncState }) {
     title={sync.online ? 'Live means everything you’ve changed has reached the other phone' : `Showing the copy on this phone, ${synced}. Changes are saved and sent when you’re back online.`}><i />{label}</span>;
 }
 
-export function Home({ ctx, lists, space, sync, seen, onOpen, onNew, onBin }: {
+export function Home({ ctx, lists, space, sync, seen, onOpen, onNew, onBin, onSwitchSpace }: {
   ctx: Ctx; lists: TaskList[] | null; space: Space | null; sync: SyncState; seen: Seen; onOpen: (id: string) => void; onNew: () => void;
-  onBin: (list: TaskList) => void;
+  onBin: (list: TaskList) => void; onSwitchSpace: () => void;
 }) {
   const open = lists?.reduce((n, l) => n + (l.total - l.doneCount), 0) ?? 0;
   const total = lists?.reduce((n, l) => n + l.total, 0) ?? 0;
@@ -28,6 +28,12 @@ export function Home({ ctx, lists, space, sync, seen, onOpen, onNew, onBin }: {
         <h1 class="title">Lists</h1>
         <SyncPill sync={sync} />
       </header>
+      {space && (
+        <button class={`space-chip grad-${gradientOf(space.color)}`} onClick={onSwitchSpace} data-testid="space-chip" aria-label={`Space: ${space.name}. Tap to switch`}>
+          <span aria-hidden="true">{space.icon}</span><b>{space.name}</b>
+          <small>{people === 1 ? 'just you' : `${people} people`}</small><Icon name="down" />
+        </button>
+      )}
       <section class="summary-row">
         <div class="summary-line">
           <Num value={open} class="xl" label={`${open} to do`} />
@@ -35,7 +41,6 @@ export function Home({ ctx, lists, space, sync, seen, onOpen, onNew, onBin }: {
             <strong>{open === 1 ? 'thing to do' : 'things to do'}</strong>
             <span class="muted small" data-testid="summary">
               {total === 0 ? 'Nothing yet' : open === 0 ? 'All clear — nice one' : `${pct}% done · ${lists?.length ?? 0} ${lists?.length === 1 ? 'list' : 'lists'}`}
-              {space ? ` · ${space.name}, ${people} ${people === 1 ? 'person' : 'people'}` : ''}
             </span>
           </div>
         </div>

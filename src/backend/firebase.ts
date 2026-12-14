@@ -24,6 +24,8 @@ import {
   collection,
   getDoc,
   getDocs,
+  getDocsFromServer,
+  getCountFromServer,
   setDoc,
   deleteDoc,
   where,
@@ -56,6 +58,7 @@ import {
   type ListRef,
   type Reminder,
   type Nudge,
+  type Space,
   asPriority,
 } from './types';
 import { NUDGE_URL } from '../push-config';
@@ -217,6 +220,11 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
       .catch(() => {}), 3000);
   }
 
+  const toSpace = (id: string, x: Record<string, any>): Space => ({ // eslint-disable-line @typescript-eslint/no-explicit-any
+    id, name: x.name, ownerId: x.ownerId, members: x.members ?? [], memberNames: x.memberNames ?? {}, inviteCode: x.inviteCode ?? '',
+    icon: typeof x.icon === 'string' && x.icon ? x.icon : '🏠', color: typeof x.color === 'number' ? x.color : 3,
+  });
+
   function restoreReminders(c: Ctx, list: ListRef, items: Item[]) {
     const future = items.filter((i) => i.remindAt && i.remindAt > Date.now() && !i.done);
     if (future.length) sideCommit((sb) => future.forEach((i) => putReminder(sb, c, i.id, list, i.text, i.remindAt)));
@@ -320,7 +328,7 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
       };
     },
 
-    async createSpace(user, name) {
+    async createSpace(user, name, look = { icon: '🏠', color: 3 }) {
       for (let attempt = 0; attempt < 5; attempt++) {
         const code = makeInviteCode();
         const spaceRef = doc(collection(db, 'spaces'));
@@ -331,6 +339,8 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
           members: [user.uid],
           memberNames: { [user.uid]: user.username },
           inviteCode: code,
+          icon: look.icon,
+          color: look.color,
           createdAt: serverTimestamp(),
         });
         b.set(doc(db, 'invites', code), { spaceId: spaceRef.id });
@@ -369,14 +379,50 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
       return listen<DocumentSnapshot>(doc(db, 'spaces', spaceId), (s) => {
         if (!s.exists()) return cb(null);
         const d = s.data();
-        cb({ id: s.id, name: d.name, ownerId: d.ownerId, members: d.members, memberNames: d.memberNames ?? {}, inviteCode: d.inviteCode });
+        cb(toSpace(s.id, d));
       });
     },
 
-    async renameSpace(spaceId, name) {
+    onSpaces(uid, cb) {
+      return onSnapshot(query(collection(db, 'spaces'), where('members', 'array-contains', uid)), { includeMetadataChanges: true }, (s) => {
+        const spaces = s.docs.map((d) => {
+          return toSpace(d.id, d.data());
+        });
+        cb(spaces.sort((a, b) => a.name.localeCompare(b.name)), !s.metadata.fromCache && !s.metadata.hasPendingWrites);
+      }, (e) => console.warn('[spaces]', e));
+    },
+
+    async switchSpace(user, spaceId) {
+      await setDoc(doc(db, 'users', user.uid), { username: user.username, spaceId }, { merge: true });
+    },
+
+    async countLists(spaceId) {
+      try { return (await getCountFromServer(listsCol(spaceId))).data().count; } catch { return null; }
+    },
+
+    async deleteSpace(user, space, next) {
+      // Delete everything inside first (the rules check membership through the space document),
+      // then the invite code and the space itself, in one go.
+      const drop = async (refs: { ref: DocumentReference }[]) => {
+        for (let i = 0; i < refs.length; i += 400) {
+          const b = writeBatch(db);
+          refs.slice(i, i + 400).forEach((d) => b.delete(d.ref));
+          await b.commit();
+        }
+      };
+      const lists = await getDocsFromServer(listsCol(space.id));
+      for (const l of lists.docs) await drop((await getDocsFromServer(itemsCol(space.id, l.id))).docs);
+      await drop(lists.docs);
+      for (const sub of ['activity', 'reminders', 'nudges']) await drop((await getDocsFromServer(collection(db, 'spaces', space.id, sub))).docs);
       const b = writeBatch(db);
-      b.update(doc(db, 'spaces', spaceId), { name: name.trim() });
+      if (space.inviteCode) b.delete(doc(db, 'invites', space.inviteCode));
+      b.delete(doc(db, 'spaces', space.id));
+      b.set(doc(db, 'users', user.uid), { username: user.username, spaceId: next }, { merge: true });
       await b.commit();
+    },
+
+    async updateSpace(spaceId, look) {
+      write((b) => b.update(doc(db, 'spaces', spaceId), { name: look.name.trim(), icon: look.icon, color: look.color }));
     },
 
     onLists(spaceId, cb) {

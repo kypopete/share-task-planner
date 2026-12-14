@@ -3,24 +3,26 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
-import { backend, type Activity, type Nudge, type SessionUser, type Space, type SyncState, type TaskList } from '../backend';
+import { backend, type Activity, type Nudge, type Reminder, type SessionUser, type Space, type SyncState, type TaskList } from '../backend';
+import { feel } from '../tactile';
 import { ensureNotifyPermission, onNotificationTapped, showNudgeNow, syncReminders } from '../reminders';
 import { initPush, type NudgeTap } from '../push';
 import { PUSH_ENABLED } from '../push-config';
+import { gradientOf } from '../util';
 import { FIRST_RUN, loadSeen, saveSeen, type Seen } from '../seen';
-import { Icon, ListSheet, NudgeSheet } from '../ui';
+import { Icon, ListSheet, NudgeSheet, Sheet } from '../ui';
 import { useBinState } from '../gestures';
 import type { UpdateInfo } from '../updater';
 import { Inbox, NudgeView, isUnread, type InboxView } from './inbox';
 import { Home } from './home';
 import { ListDetail } from './list';
-import { Settings, Share } from './settings';
+import { DeleteSpaceSheet, NewSpaceSheet, Settings, Share, peopleLabel } from './settings';
 
 type Tab = 'home' | 'share' | 'inbox' | 'settings';
 interface Undo { message: string; run: () => void; key: number }
 
-export function Main({ user, spaceId, onToast, update, onCheckUpdate }: {
-  user: SessionUser; spaceId: string; onToast: (m: string) => void; update: UpdateInfo | null; onCheckUpdate: () => Promise<void>;
+export function Main({ user, spaceId, spaces, onToast, update, onCheckUpdate }: {
+  user: SessionUser; spaceId: string; spaces: Space[]; onToast: (m: string) => void; update: UpdateInfo | null; onCheckUpdate: () => Promise<void>;
 }) {
   const ctx = useMemo(() => ({ spaceId, user }), [spaceId, user.uid, user.username]);
   const [space, setSpace] = useState<Space | null>(null);
@@ -33,7 +35,8 @@ export function Main({ user, spaceId, onToast, update, onCheckUpdate }: {
   const [openNudge, setOpenNudge] = useState<string | null>(null);
   const [composeFor, setComposeFor] = useState<string | null>(null);
   const [arrival, setArrival] = useState<Nudge | null>(null);
-  const [sheet, setSheet] = useState<null | 'new-list'>(null);
+  const [sheet, setSheet] = useState<null | 'new-list' | 'new-space' | 'switch-space'>(null);
+  const [deleting, setDeleting] = useState<Space | null>(null);
   const [sync, setSync] = useState<SyncState>({ online: true, pending: 0, lastSynced: null });
   const [undo, setUndo] = useState<Undo | null>(null);
   const addInputRef = useRef<HTMLInputElement>(null);
@@ -43,13 +46,35 @@ export function Main({ user, spaceId, onToast, update, onCheckUpdate }: {
   useEffect(() => backend.onActivity(spaceId, setActivity), [spaceId]);
   useEffect(() => backend.onNudges(spaceId, setNudges), [spaceId]);
   useEffect(() => backend.onSyncState(setSync), []);
-  useEffect(() => backend.onReminders(spaceId, syncReminders), [spaceId]);
+  // Reminders from every space you're in, so switching spaces doesn't cancel the others'.
+  const spaceIds = spaces.map((s) => s.id).sort().join(',');
+  useEffect(() => {
+    const all = new Map<string, Reminder[]>();
+    const unsubs = (spaceIds ? spaceIds.split(',') : [spaceId]).map((sid) => backend.onReminders(sid, (r) => {
+      all.set(sid, r.map((x) => ({ ...x, spaceId: sid })));
+      syncReminders([...all.values()].flat());
+    }));
+    return () => unsubs.forEach((u) => u());
+  }, [spaceIds]);
 
   const open = (listId: string) => { setTab('home'); setOpenList(listId); setOpenNudge(null); };
   const showNudge = (id: string) => { setTab('inbox'); setInboxView('nudges'); setOpenList(null); setOpenNudge(id); };
-  const tapped = (t: NudgeTap) => { if (t.nudgeId) showNudge(t.nudgeId); else if (t.listId) open(t.listId); };
-  useEffect(() => onNotificationTapped(tapped), []);
-  useEffect(() => initPush((token) => backend.registerPushToken(ctx, token), tapped), [ctx]);
+  // A tapped notification from another space: switch to it, and pick the tap up once it's open.
+  const tapped = (t: NudgeTap) => {
+    if (t.spaceId && t.spaceId !== spaceId) { sessionStorage.setItem('pending-tap', JSON.stringify(t)); backend.switchSpace(user, t.spaceId); return; }
+    if (t.nudgeId) showNudge(t.nudgeId); else if (t.listId) open(t.listId);
+  };
+  useEffect(() => {
+    const pending = JSON.parse(sessionStorage.getItem('pending-tap') ?? 'null') as NudgeTap | null;
+    if (pending?.spaceId === spaceId) { sessionStorage.removeItem('pending-tap'); tapped(pending); }
+    return onNotificationTapped(tapped);
+  }, []);
+  // This phone's push token goes on every space you're in, so nudges reach you from all of them.
+  const [pushToken, setPushToken] = useState<string | null>(null);
+  useEffect(() => initPush(setPushToken, tapped), []);
+  useEffect(() => {
+    if (pushToken) (spaceIds ? spaceIds.split(',') : [spaceId]).forEach((sid) => backend.registerPushToken({ spaceId: sid, user }, pushToken));
+  }, [pushToken, spaceIds]);
 
   // A nudge for me arrives: banner if the app is open; a notification from this phone if it's in
   // the background and push isn't set up (with push, the push itself is the notification).
@@ -111,13 +136,14 @@ export function Main({ user, spaceId, onToast, update, onCheckUpdate }: {
   const markSeen = (listId: string) => setSeen((s) => { const n = { ...s, [listId]: Date.now() }; saveSeen(spaceId, user.uid, n); return n; });
 
   // Android back button: close sheet → close list → leave tab → exit
-  const stateRef = useRef({ sheet, openList, tab, openNudge, composeFor });
-  stateRef.current = { sheet, openList, tab, openNudge, composeFor };
+  const stateRef = useRef({ sheet, openList, tab, openNudge, composeFor, deleting });
+  stateRef.current = { sheet, openList, tab, openNudge, composeFor, deleting };
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
     const h = CapApp.addListener('backButton', () => {
       const s = stateRef.current;
-      if (s.composeFor) setComposeFor(null);
+      if (s.deleting) setDeleting(null);
+      else if (s.composeFor) setComposeFor(null);
       else if (s.sheet) setSheet(null);
       else if (s.openNudge) setOpenNudge(null);
       else if (s.openList) setOpenList(null);
@@ -137,6 +163,7 @@ export function Main({ user, spaceId, onToast, update, onCheckUpdate }: {
   }, [lists, openList]);
 
   const go = (t: Tab) => { setOpenList(null); setTab(t); };
+  const switchTo = (id: string) => { if (id !== spaceId) backend.switchSpace(user, id); };
   const bin = useBinState();
   const binList = (l: TaskList) => {
     backend.deleteList(ctx, l).then((gone) => offerUndo(`Deleted “${l.name}”`, () => backend.restoreList(ctx, l, gone)));
@@ -162,9 +189,10 @@ export function Main({ user, spaceId, onToast, update, onCheckUpdate }: {
             activity={activity} seenAt={seen[current.id] ?? 0} onSeen={() => markSeen(current.id)}
             onBack={() => setOpenList(null)} onToast={onToast} offerUndo={offerUndo} onNudge={() => startNudge(current.id)} canNudge={others.length > 0} />
         ) : tab === 'home' ? (
-          <Home ctx={ctx} lists={lists} space={space} sync={sync} seen={seen} onOpen={open} onNew={() => setSheet('new-list')} onBin={binList} />
+          <Home ctx={ctx} lists={lists} space={space} sync={sync} seen={seen} onOpen={open} onNew={() => setSheet('new-list')} onBin={binList}
+            onSwitchSpace={() => setSheet('switch-space')} />
         ) : tab === 'share' ? (
-          <Share space={space} user={user} onToast={onToast} />
+          <Share spaces={spaces} currentId={spaceId} user={user} onToast={onToast} onSwitch={switchTo} onBin={setDeleting} />
         ) : tab === 'inbox' ? (
           <Inbox view={inboxView} onView={setInboxView} nudges={nudges} activity={activity} lists={lists} user={user}
             onOpenList={open} onOpenNudge={(n) => setOpenNudge(n.id)} />
@@ -180,10 +208,10 @@ export function Main({ user, spaceId, onToast, update, onCheckUpdate }: {
       )}
       <nav class="nav" aria-label="Main">
         <NavBtn label="Lists" icon="home" on={tab === 'home' && !current} onClick={() => go('home')} />
-        <NavBtn label="Share" icon="people" on={tab === 'share' && !current} onClick={() => go('share')} />
-        <button class={`fab ${bin.active ? 'bin' : ''} ${bin.over ? 'over' : ''}`} data-bin data-testid="fab"
-          aria-label={bin.active ? 'Drop here to delete' : current ? 'Add item' : 'New list'}
-          onClick={() => (current ? addInputRef.current?.focus() : setSheet('new-list'))}>
+        <NavBtn label="Spaces" icon="people" on={tab === 'share' && !current} onClick={() => go('share')} />
+        <button class={`fab ${bin.active ? 'bin' : ''} ${bin.over ? 'over' : ''} ${tab === 'share' && !current && !bin.active ? 'space' : ''}`} data-bin data-testid="fab"
+          aria-label={bin.active ? 'Drop here to delete' : current ? 'Add item' : tab === 'share' ? 'New space' : 'New list'}
+          onClick={() => (current ? addInputRef.current?.focus() : setSheet(tab === 'share' ? 'new-space' : 'new-list'))}>
           <Icon name={bin.active ? 'trash' : 'plus'} />
         </button>
         <NavBtn label={unreadNudges ? `Inbox, ${unreadNudges} unread` : 'Inbox'} icon="inbox" on={tab === 'inbox' && !current} badge={unseen} onClick={goInbox} />
@@ -195,6 +223,29 @@ export function Main({ user, spaceId, onToast, update, onCheckUpdate }: {
           open(backend.createList(ctx, look));
         }} />
       )}
+      {sheet === 'new-space' && <NewSpaceSheet user={user} onClose={() => setSheet(null)} onToast={onToast} />}
+      {sheet === 'switch-space' && (
+        <Sheet title="Your spaces" onClose={() => setSheet(null)}>
+          <div class="space-pick">
+            {spaces.map((s) => (
+              <button key={s.id} class={`space-opt ${s.id === spaceId ? 'on' : ''}`} onClick={() => { setSheet(null); switchTo(s.id); }} data-testid="space-option" data-name={s.name}>
+                <span class={`icon-tile sm grad-${gradientOf(s.color)}`} aria-hidden="true">{s.icon}</span>
+                <b>{s.name}</b><small class="muted">{peopleLabel(s, user)}</small>
+                {s.id === spaceId && <Icon name="check" />}
+              </button>
+            ))}
+          </div>
+          <button class="btn secondary" onClick={() => setSheet('new-space')} data-testid="switch-new-space"><Icon name="plus" />New space</button>
+        </Sheet>
+      )}
+      {deleting && <DeleteSpaceSheet space={deleting} user={user} lists={deleting.id === spaceId ? lists?.length ?? null : undefined}
+        onClose={() => setDeleting(null)} onDelete={async () => {
+          const next = deleting.id === spaceId ? spaces.find((s) => s.id !== deleting.id)?.id ?? null : spaceId;
+          await backend.deleteSpace(user, deleting, next);
+          feel('click');
+          onToast(`Deleted “${deleting.name}”`);
+          setDeleting(null);
+        }} />}
       {nudge && !current && (
         <NudgeView nudge={nudge} list={lists?.find((l) => l.id === nudge.listId) ?? null} user={user}
           onOpenList={() => open(nudge.listId)} onReply={() => { setOpenNudge(null); startNudge(nudge.listId); }}

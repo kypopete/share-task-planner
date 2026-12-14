@@ -3,7 +3,7 @@ import type { ComponentChildren } from 'preact';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { feel } from './tactile';
-import { backend, friendlyError, type Profile, type SessionUser } from './backend';
+import { backend, friendlyError, type Profile, type SessionUser, type Space } from './backend';
 import { firebaseConfigured } from './firebase-config';
 import { Splash } from './ui';
 import { APP_VERSION, checkForUpdate, installUpdate, type UpdateInfo } from './updater';
@@ -15,6 +15,7 @@ export function App() {
   const [user, setUser] = useState<SessionUser | null | undefined>(undefined);
   const [profile, setProfile] = useState<Profile | null | undefined>(undefined);
   const [toast, setToast] = useState('');
+  const [spaces, setSpaces] = useState<{ list: Space[]; confirmed: boolean } | null>(null);
   const { update, dismiss, checkNow } = useUpdates();
 
   useEffect(() => backend.onAuth(setUser), []);
@@ -22,6 +23,21 @@ export function App() {
     if (!user) { setProfile(undefined); return; }
     return backend.onProfile(user.uid, setProfile);
   }, [user?.uid]);
+  useEffect(() => {
+    if (!user) { setSpaces(null); return; }
+    return backend.onSpaces(user.uid, (list, confirmed) => setSpaces({ list, confirmed }));
+  }, [user?.uid]);
+  // Your current space was deleted (by you on another phone, or by the other person): move to
+  // another of your spaces, or to setup if none are left. Waits a moment so a space you've only
+  // just created or joined has time to show up.
+  const current = profile?.spaceId;
+  const missing = !!(user && profile && current && spaces?.confirmed && !spaces.list.some((s) => s.id === current));
+  useEffect(() => {
+    if (!missing || !user || !profile) return;
+    const t = setTimeout(() => backend.switchSpace({ uid: user.uid, username: profile.username }, spaces?.list[0]?.id ?? null), 4000);
+    return () => clearTimeout(t);
+  }, [missing, current]);
+
   useEffect(() => {
     const h = (e: Event) => { feel('error'); setToast(friendlyError((e as CustomEvent).detail)); };
     window.addEventListener('backend-error', h);
@@ -40,7 +56,7 @@ export function App() {
   else if (!user) body = <AuthScreen onError={setToast} />;
   else if (!profile) body = <ChooseUsername uid={user.uid} onError={setToast} />;
   else if (!profile.spaceId) body = <SpaceSetup user={{ uid: user.uid, username: profile.username }} onError={setToast} />;
-  else body = <Main user={{ uid: user.uid, username: profile.username }} spaceId={profile.spaceId} onToast={setToast}
+  else body = <Main key={profile.spaceId} user={{ uid: user.uid, username: profile.username }} spaceId={profile.spaceId} spaces={spaces?.list ?? []} onToast={setToast}
     update={update} onCheckUpdate={async () => { if (!(await checkNow())) setToast(`You’re on the latest version (${APP_VERSION}).`); }} />;
 
   return (

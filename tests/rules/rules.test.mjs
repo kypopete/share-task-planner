@@ -150,3 +150,15 @@ test('items: priority must be high, normal or low', async () => {
   await assertSucceeds(updateDoc(doc(pete, 'spaces/s1/lists/l1/items/i1'), { priority: 'low' }));
   await assertFails(updateDoc(doc(pete, 'spaces/s1/lists/l1/items/i1'), { priority: 'urgent!!' }));
 });
+
+test('spaces: members restyle and delete them; outsiders can do neither', async () => {
+  await makeSpace();
+  await assertSucceeds(updateDoc(doc(as('pete'), 'spaces/s1'), { name: 'Home', icon: '🏠', color: 2 }));
+  await assertFails(updateDoc(doc(as('pete'), 'spaces/s1'), { ownerId: 'eve' }));
+  await assertFails(updateDoc(doc(as('pete'), 'spaces/s1'), { color: 'red' }));
+  await assertFails(updateDoc(doc(as('eve'), 'spaces/s1'), { icon: '💀' }));
+  await assertFails(deleteDoc(doc(as('eve'), 'spaces/s1/lists/l1')));
+  await assertFails(deleteDoc(doc(as('eve'), 'spaces/s1')));
+  await assertSucceeds(deleteDoc(doc(as('pete'), 'spaces/s1/lists/l1')));
+  await assertSucceeds(deleteDoc(doc(as('pete'), 'spaces/s1')));
+});

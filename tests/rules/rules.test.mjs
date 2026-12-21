@@ -164,3 +164,17 @@ test('spaces: members restyle and delete them; outsiders can do neither', async 
   await assertSucceeds(deleteDoc(doc(as('pete'), 'spaces/s1/lists/l1')));
   await assertSucceeds(deleteDoc(doc(as('pete'), 'spaces/s1')));
 });
+
+test('categories: a list of up to 20 on the list, a short id on the item', async () => {
+  await makeSpace();
+  const list = doc(as('pete'), 'spaces/s1/lists/l1'), item = doc(as('pete'), 'spaces/s1/lists/l1/items/i1');
+  const cat = (i) => ({ id: `c${i}`, name: `Cat ${i}`, color: i });
+  await assertSucceeds(updateDoc(list, { categoriesOn: true, categories: [cat(1), cat(2)] }));
+  await assertSucceeds(updateDoc(item, { category: 'c1' }));
+  await assertSucceeds(updateDoc(item, { category: '' }));
+  await assertFails(updateDoc(list, { categories: 'Kitchen' }));
+  await assertFails(updateDoc(list, { categoriesOn: 'yes' }));
+  await assertFails(updateDoc(list, { categories: Array.from({ length: 21 }, (_, i) => cat(i)) }));
+  await assertFails(updateDoc(item, { category: 'x'.repeat(41) }));
+  await assertFails(updateDoc(doc(as('eve'), 'spaces/s1/lists/l1'), { categories: [cat(1)] }));
+});

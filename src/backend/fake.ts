@@ -1,7 +1,7 @@
 // In-browser stand-in for Firebase, used only for local development and the quick local test run.
 // Data lives in localStorage (shared between tabs, so two tabs act as two phones); the signed-in user
 // lives in sessionStorage (per tab). Mirrors the Firestore rules' membership checks.
-import { makeInviteCode, normaliseUsername, type Activity, type ActivityType, type Backend, type Ctx, type Item, type ListRef, type Reminder, type Space, type TaskList, type Nudge, asPriority } from './types';
+import { makeInviteCode, normaliseUsername, type Activity, type ActivityType, type Backend, type Ctx, type Item, type ListRef, type Reminder, type Space, type TaskList, type Nudge, asPriority, asCategories } from './types';
 
 interface DB {
   accounts: Record<string, { uid: string; password: string }>;
@@ -138,14 +138,14 @@ export function createFakeBackend(): Backend {
       return sub(() => {
         const db = load();
         if (!isMember(db, spaceId)) return cb([]);
-        cb(Object.entries(db.lists[spaceId] ?? {}).map(([k, v]) => ({ id: k, ...v, icon: v.icon ?? '', remindAt: v.remindAt ?? null, dueAt: v.dueAt ?? null, priorities: v.priorities === true })).sort((a, b) => a.order - b.order));
+        cb(Object.entries(db.lists[spaceId] ?? {}).map(([k, v]) => ({ id: k, ...v, icon: v.icon ?? '', remindAt: v.remindAt ?? null, dueAt: v.dueAt ?? null, priorities: v.priorities === true, categoriesOn: v.categoriesOn === true, categories: asCategories(v.categories) })).sort((a, b) => a.order - b.order));
       });
     },
     createList(c, look) {
       const lid = 'l_' + id();
       const now = Date.now();
       mutate((db) => {
-        (db.lists[c.spaceId] ??= {})[lid] = { name: look.name.trim(), color: look.color, icon: look.icon, total: 0, doneCount: 0, createdBy: c.user.username, createdAt: now, updatedAt: now, updatedBy: c.user.username, order: now, remindAt: null, dueAt: look.dueAt ?? null, priorities: !!look.priorities };
+        (db.lists[c.spaceId] ??= {})[lid] = { name: look.name.trim(), color: look.color, icon: look.icon, total: 0, doneCount: 0, createdBy: c.user.username, createdAt: now, updatedAt: now, updatedBy: c.user.username, order: now, remindAt: null, dueAt: look.dueAt ?? null, priorities: !!look.priorities, categoriesOn: !!look.categoriesOn, categories: look.categories ?? [] };
         log(db, c, { id: lid, name: look.name.trim() }, 'list_created');
       });
       return lid;
@@ -155,7 +155,7 @@ export function createFakeBackend(): Backend {
       const priorities = look.priorities ?? list.priorities;
       mutate((db) => {
         const l = db.lists[c.spaceId]?.[list.id];
-        if (l) Object.assign(l, { name, color: look.color, icon: look.icon, dueAt: look.dueAt === undefined ? list.dueAt : look.dueAt, priorities, updatedAt: Date.now(), updatedBy: c.user.username });
+        if (l) Object.assign(l, { name, color: look.color, icon: look.icon, dueAt: look.dueAt === undefined ? list.dueAt : look.dueAt, priorities, categoriesOn: look.categoriesOn ?? list.categoriesOn, categories: look.categories ?? l.categories ?? [], updatedAt: Date.now(), updatedBy: c.user.username });
         if (priorities !== list.priorities) for (const it of Object.values(db.items[list.id] ?? {})) it.priority = 'normal';
         const r = db.reminders[c.spaceId]?.[`list:${list.id}`];
         if (r) Object.assign(r, { text: name, listName: name });
@@ -198,13 +198,13 @@ export function createFakeBackend(): Backend {
     },
     onItems(_spaceId, listId, cb) {
       return sub(() => cb(Object.entries(load().items[listId] ?? {})
-        .map(([k, v]) => ({ id: k, ...v, priority: asPriority(v.priority), updatedAt: v.updatedAt ?? v.createdAt, updatedBy: v.updatedBy ?? v.createdBy }))
+        .map(([k, v]) => ({ id: k, ...v, priority: asPriority(v.priority), category: v.category ?? '', updatedAt: v.updatedAt ?? v.createdAt, updatedBy: v.updatedBy ?? v.createdBy }))
         .sort((a, b) => a.order - b.order)));
     },
-    addItem(c, list, text, priority = 'normal') {
+    addItem(c, list, text, priority = 'normal', category = '') {
       mutate((db) => {
         const now = Date.now();
-        (db.items[list.id] ??= {})['i_' + id()] = { text: text.trim(), done: false, doneBy: null, doneAt: null, createdBy: c.user.username, createdAt: now, order: now + Math.random(), remindAt: null, priority, updatedAt: now, updatedBy: c.user.username };
+        (db.items[list.id] ??= {})['i_' + id()] = { text: text.trim(), done: false, doneBy: null, doneAt: null, createdBy: c.user.username, createdAt: now, order: now + Math.random(), remindAt: null, priority, category, updatedAt: now, updatedBy: c.user.username };
         recount(db, c.spaceId, list.id, c.user.username);
         log(db, c, list, 'item_added', text.trim());
       });
@@ -260,6 +260,15 @@ export function createFakeBackend(): Backend {
         Object.assign(it, { priority, updatedAt: Date.now(), updatedBy: c.user.username }, order != null ? { order } : {});
         recount(db, c.spaceId, list.id, c.user.username);
         log(db, c, list, 'priority_set', `${priority}:${item.text}`);
+      });
+    },
+    setCategory(c, list, item, category, order) {
+      mutate((db) => {
+        const it = db.items[list.id]?.[item.id];
+        if (!it) return;
+        Object.assign(it, { category: category?.id ?? '', updatedAt: Date.now(), updatedBy: c.user.username }, order != null ? { order } : {});
+        recount(db, c.spaceId, list.id, c.user.username);
+        log(db, c, list, 'category_set', `${category?.name ?? ''}\n${item.text}`);
       });
     },
     reorderItem(_c, listId, itemId, order) {

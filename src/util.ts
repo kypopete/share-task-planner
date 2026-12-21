@@ -57,6 +57,10 @@ export const dateLabel = (ms: number) => new Date(ms).toLocaleDateString(undefin
 export const toDateInput = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 export const fromDateInput = (v: string) => { const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
 
+/** "r, g, b" for category panels, dots and tags. */
+export const CATEGORY_COLORS = ['110, 231, 192', '88, 160, 255', '190, 130, 255', '255, 120, 180', '255, 163, 64', '240, 220, 90', '80, 210, 230', '255, 100, 100'];
+export const categoryStyle = (color: number) => ({ '--cat': CATEGORY_COLORS[color % CATEGORY_COLORS.length] });
+
 /** Gesture hints disappear once you've used the gesture they describe. */
 export const hintUsed = (k: string) => localStorage.getItem(`hint-${k}`) === 'used';
 export const markHint = (k: string) => localStorage.setItem(`hint-${k}`, 'used');

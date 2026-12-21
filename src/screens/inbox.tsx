@@ -15,7 +15,7 @@ export function describe(a: Activity): ComponentChildren {
   switch (a.type) {
     case 'list_created': return <>created the list</>;
     case 'list_renamed': return <>renamed a list to {q(a.text)}</>;
-    case 'list_edited': return <>changed the list’s icon or colour</>;
+    case 'list_edited': return <>changed the list’s look or settings</>;
     case 'list_deleted': return <>deleted the list</>;
     case 'list_restored': return <>brought back the list</>;
     case 'item_added': return <>added {q(a.text)}</>;
@@ -27,6 +27,10 @@ export function describe(a: Activity): ComponentChildren {
     case 'unchecked_all': return <>unticked all {a.text} items</>;
     case 'reminder_set': return <>set a reminder for {q(a.text)}</>;
     case 'priority_set': { const [p, t] = splitPriority(a.text); return <>made {q(t)} {p} priority</>; }
+    case 'category_set': { // stored as "Category\nitem"; no category = taken out of one
+      const [cat, ...rest] = a.text.split('\n');
+      return cat ? <>moved {q(rest.join(' '))} to {cat}</> : <>took {q(rest.join(' '))} out of its category</>;
+    }
     case 'nudged': return a.text ? <>sent a nudge: {q(a.text)}</> : <>sent a nudge</>;
     default: return <>made a change</>;
   }

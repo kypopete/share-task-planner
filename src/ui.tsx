@@ -1,8 +1,8 @@
 // Small shared building blocks: icons, progress ring, bottom sheets.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
-import { GRADIENTS, dateLabel, daysUntil, dueLabel, fromDateInput, startOfDay, toDateInput, whenLabel } from './util';
-import type { ListLook } from './backend';
+import { CATEGORY_COLORS, categoryStyle, GRADIENTS, dateLabel, daysUntil, dueLabel, fromDateInput, startOfDay, toDateInput, whenLabel } from './util';
+import { MAX_CATEGORIES, type Category, type ListLook } from './backend/types';
 
 export function Icon({ name }: { name: string }) {
   const p: Record<string, ComponentChildren> = {
@@ -18,6 +18,7 @@ export function Icon({ name }: { name: string }) {
     trash: <path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" />,
     up: <path d="M6 15l6-6 6 6" />,
     down: <path d="M6 9l6 6 6-6" />,
+    tag: <><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h6L20 12.5 12.5 20 4 11.5z" /><circle cx="8.5" cy="8.5" r="1.2" /></>,
     calendar: <><rect x="4" y="5.5" width="16" height="14.5" rx="3" /><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4" /></>,
     bell: <><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z" /><path d="M10 20.5a2 2 0 0 0 4 0" /></>,
     reset: <><path d="M4 12a8 8 0 1 0 2.4-5.7" /><path d="M4 4v4.5h4.5" /></>,
@@ -156,21 +157,42 @@ export const LIST_ICONS = ['📝', '🛒', '🧳', '🏠', '🎄', '🎁', '🔧
 
 /** New list / Edit list: name, icon and colour (all synced to both phones). */
 /** Name, icon and colour for a list (plus end date and priorities) or a space (`space`: look only). */
-export function ListSheet({ title, cta, initial, onSubmit, onClose, space = false, placeholder = 'e.g. Weekend jobs', children }: {
+export function ListSheet({ title, cta, initial, onSubmit, onClose, space = false, placeholder = 'e.g. Weekend jobs', focusCategories = false, children }: {
   title: string; cta: string; initial?: ListLook; onSubmit: (look: ListLook) => void; onClose: () => void;
-  space?: boolean; placeholder?: string; children?: ComponentChildren;
+  space?: boolean; placeholder?: string; /** Open ready to type a new category. */ focusCategories?: boolean; children?: ComponentChildren;
 }) {
   const [name, setName] = useState(initial?.name ?? '');
   const [color, setColor] = useState(initial?.color ?? 0);
   const [icon, setIcon] = useState(initial?.icon || (space ? '🏠' : LIST_ICONS[0]));
   const [dueAt, setDueAt] = useState<number | null>(initial?.dueAt ?? null);
   const [priorities, setPriorities] = useState(!!initial?.priorities);
+  const [categoriesOn, setCategoriesOn] = useState(!!initial?.categoriesOn || focusCategories);
+  const [cats, setCats] = useState<Category[]>(initial?.categories ?? []);
+  const [newCat, setNewCat] = useState('');
+  const withNew = (list: Category[]): Category[] => {
+    const n = newCat.trim();
+    if (!n || list.length >= MAX_CATEGORIES || list.some((c) => c.name.toLowerCase() === n.toLowerCase())) return list;
+    // first colour not used yet, so new categories look different from each other
+    const free = CATEGORY_COLORS.findIndex((_, i) => !list.some((c) => c.color === i));
+    return [...list, { id: `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: n, color: free < 0 ? list.length % CATEGORY_COLORS.length : free }];
+  };
+  const addCat = () => { setCats(withNew(cats)); setNewCat(''); };
+  const submit = () => {
+    if (!name.trim()) return;
+    if (space) { onSubmit({ name, color, icon }); return; }
+    // include a category typed but not added yet; drop ones whose name was emptied
+    const next = (categoriesOn ? withNew(cats) : cats).map((c) => ({ ...c, name: c.name.trim() })).filter((c) => c.name);
+    const changed = JSON.stringify(next) !== JSON.stringify(initial?.categories ?? []);
+    onSubmit({ name, color, icon, dueAt, priorities, categoriesOn, ...(changed ? { categories: next } : {}) });
+  };
   const inDays = (n: number) => startOfDay(Date.now() + n * 864e5);
   const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => { ref.current?.focus(); if (initial) ref.current?.select(); }, []);
+  const focusRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (focusCategories) { focusRef.current?.focus(); focusRef.current?.scrollIntoView({ block: 'center' }); } }, []);
+  useEffect(() => { if (focusCategories) return; ref.current?.focus(); if (initial) ref.current?.select(); }, []);
   return (
     <Sheet title={title} onClose={onClose}>
-      <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) onSubmit(space ? { name, color, icon } : { name, color, icon, dueAt, priorities }); }}>
+      <form onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <div class="name-row">
           <span class={`icon-tile grad-${GRADIENTS[color % GRADIENTS.length]}`} aria-hidden="true">{icon}</span>
           <input ref={ref} class="sheet-input" data-testid="new-list-name" placeholder={placeholder} value={name} maxLength={60}
@@ -203,7 +225,40 @@ export function ListSheet({ title, cta, initial, onSubmit, onClose, space = fals
           <span><span class="opt-head"><Icon name="flag" /><span>Priorities</span></span>
             <small class="muted">Sort tasks into High, Normal and Low</small></span>
           <input type="checkbox" class="switch" checked={priorities} onChange={(e) => setPriorities((e.target as HTMLInputElement).checked)} data-testid="priorities-toggle" />
-        </label></>}
+        </label>
+        <div class="opt-block">
+          <label class="toggle-row opt-toggle">
+            <span><span class="opt-head"><Icon name="tag" /><span>Categories</span></span>
+              <small class="muted">Group tasks under headings you choose</small></span>
+            <input type="checkbox" class="switch" checked={categoriesOn} onChange={(e) => setCategoriesOn((e.target as HTMLInputElement).checked)} data-testid="categories-toggle" />
+          </label>
+          {categoriesOn && (
+            <div class="cat-edit">
+              {cats.map((c, i) => (
+                <div class="cat-row" key={c.id} style={categoryStyle(c.color)} data-testid="category-row">
+                  <button type="button" class="cat-dot" aria-label={`Change colour of ${c.name}`} data-testid="category-color"
+                    onClick={() => setCats(cats.map((x) => (x.id === c.id ? { ...x, color: (x.color + 1) % CATEGORY_COLORS.length } : x)))}><i /></button>
+                  <input class="sheet-input" value={c.name} maxLength={30} aria-label="Category name" data-testid="category-name"
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLInputElement).blur(); } }}
+                    onInput={(e) => { const v = (e.target as HTMLInputElement).value; setCats(cats.map((x) => (x.id === c.id ? { ...x, name: v } : x))); }} />
+                  <button type="button" class="cat-btn" aria-label={`Move ${c.name} up`} disabled={i === 0} data-testid="category-up"
+                    onClick={() => { const n = [...cats]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; setCats(n); }}><Icon name="up" /></button>
+                  <button type="button" class="cat-btn" aria-label={`Remove ${c.name}`} data-testid="category-remove"
+                    onClick={() => setCats(cats.filter((x) => x.id !== c.id))}><Icon name="trash" /></button>
+                </div>
+              ))}
+              {cats.length < MAX_CATEGORIES && (
+                <div class="cat-row">
+                  <input class="sheet-input" value={newCat} maxLength={30} placeholder="New category, e.g. Kitchen" data-testid="category-new" enterKeyHint="done"
+                    ref={focusRef} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addCat(); } }}
+                    onInput={(e) => setNewCat((e.target as HTMLInputElement).value)} />
+                  <button type="button" class="btn secondary sm" disabled={!newCat.trim()} onClick={addCat} data-testid="category-add">Add</button>
+                </div>
+              )}
+              {cats.length > 0 && <small class="muted">Tap a dot to change its colour. Removing a category keeps its tasks.</small>}
+            </div>
+          )}
+        </div></>}
         <button class="btn primary" type="submit" disabled={!name.trim()} data-testid="create-list">{cta}</button>
       </form>
       {children}

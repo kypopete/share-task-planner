@@ -1,6 +1,5 @@
 New
-- Spaces: keep a private space of your own next to the shared one. The Sharing tab is now Spaces, and its + (blue there) makes a new space with its own name, icon and colour, or joins someone else's with a code
-- Each space is a panel with its people inside. Tap a panel to switch to it, or the pencil to rename it or change its icon and colour
-- The Lists screen shows which space you're in. Tap it to switch spaces or make a new one
-- Deleting a space: hold its panel and drag it onto the bin. It spells out what will go (every list and task, and for the other person too), and you type the space's name before it will delete
-- Reminders and nudges from all your spaces reach you, whichever one is open; tapping one takes you to the right space
+- Categories: turn them on in Edit list and add your own headings, like Kitchen or Garden. Each gets a coloured panel, and you can drag tasks between them
+- Pick a category as you add a task. It stays picked, so you can add several in a row; tap it again to clear it. "New" makes another category without leaving the list
+- Rename, recolour, reorder or remove categories in Edit list. Removing one keeps its tasks, and switching categories off keeps everything for when you switch them back on
+- Works with priorities: with both on, choose whether the panels show categories or priorities. The other shows as a small tag on each task

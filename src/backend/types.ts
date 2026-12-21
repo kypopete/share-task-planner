@@ -42,9 +42,23 @@ export interface TaskList {
   dueAt: number | null;
   /** High / Normal / Low panels — off unless turned on for this list. */
   priorities: boolean;
+  /** Custom category panels — off unless turned on for this list. */
+  categoriesOn: boolean;
+  /** This list's own categories, in order. Kept while they're switched off. */
+  categories: Category[];
 }
 
-export interface ListLook { name: string; color: number; icon: string; dueAt?: number | null; priorities?: boolean }
+export interface Category { id: string; name: string; /** Index into CATEGORY_COLORS (util). */ color: number }
+export const MAX_CATEGORIES = 20;
+/** Tolerate anything odd in stored data. */
+export const asCategories = (v: unknown): Category[] => (Array.isArray(v) ? v : [])
+  .filter((c) => c && typeof c.id === 'string' && typeof c.name === 'string')
+  .map((c) => ({ id: c.id, name: c.name, color: typeof c.color === 'number' ? c.color : 0 }));
+
+/** Leave categories undefined when they weren't edited, so a rename can't undo the other person's category changes. */
+export interface ListLook {
+  name: string; color: number; icon: string; dueAt?: number | null; priorities?: boolean; categoriesOn?: boolean; categories?: Category[];
+}
 
 export interface Item {
   id: string;
@@ -58,6 +72,8 @@ export interface Item {
   /** Shared reminder time (ms) — both phones get a notification. */
   remindAt: number | null;
   priority: Priority;
+  /** Category id, or '' for none (also treat an id the list no longer has as none). */
+  category: string;
   /** Last change to this item (add, edit, tick, priority) and who made it. */
   updatedAt: number;
   updatedBy: string;
@@ -85,7 +101,7 @@ export interface Nudge {
 export type ActivityType =
   | 'list_created' | 'list_renamed' | 'list_edited' | 'list_deleted' | 'list_restored'
   | 'item_added' | 'item_edited' | 'item_done' | 'item_undone'
-  | 'items_deleted' | 'items_restored' | 'unchecked_all' | 'reminder_set' | 'priority_set' | 'nudged';
+  | 'items_deleted' | 'items_restored' | 'unchecked_all' | 'reminder_set' | 'priority_set' | 'category_set' | 'nudged';
 
 export interface Activity {
   id: string;
@@ -156,8 +172,7 @@ export interface Backend {
 
   onLists(spaceId: string, cb: (lists: TaskList[]) => void): Unsub;
   createList(c: Ctx, look: ListLook): string;
-  /** Change a list's name, colour and/or icon. */
-  /** Turning priorities on or off puts every item back to Normal, so pass the list's items. */
+  /** Change a list's name, look, end date and grouping. Turning priorities on or off puts every item back to Normal, so pass the list's items. */
   updateList(c: Ctx, list: TaskList, look: ListLook, items?: Item[]): void;
   setListReminder(c: Ctx, list: TaskList, at: number | null): void;
   /** Deletes the list and its items; returns the items so the deletion can be undone. */
@@ -166,9 +181,11 @@ export interface Backend {
   reorderList(c: Ctx, listId: string, order: number): void;
 
   onItems(spaceId: string, listId: string, cb: (items: Item[]) => void): Unsub;
-  addItem(c: Ctx, list: ListRef, text: string, priority?: Priority): void;
+  addItem(c: Ctx, list: ListRef, text: string, priority?: Priority, category?: string): void;
   /** Change an item's priority (dragging it to another section passes its new sort key too). */
   setPriority(c: Ctx, list: ListRef, item: Item, priority: Priority, order?: number): void;
+  /** Move an item to a category (null = none). */
+  setCategory(c: Ctx, list: ListRef, item: Item, category: Category | null, order?: number): void;
   editItem(c: Ctx, list: ListRef, item: Item, text: string): void;
   setItemDone(c: Ctx, list: ListRef, item: Item, done: boolean): void;
   /** Delete one item or many (clear completed). Undo with restoreItems. */

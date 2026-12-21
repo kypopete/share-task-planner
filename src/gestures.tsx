@@ -41,6 +41,8 @@ interface Props<T extends Sortable> {
    *  drawn as a panel behind its rows; rows can be dragged between sections. The first row must be
    *  a header. */
   section?: (item: T) => string | null;
+  /** Extra props (class, style) for a section's panel; default is class `panel-<key>`. */
+  panelProps?: (header: T) => { class?: string; style?: Record<string, string> };
   swipeRight?: { label: ComponentChildren; run: (item: T) => void };
   swipeLeft?: { label: ComponentChildren; run: (item: T) => void };
   /** Dropping a dragged row on the bin (the + button while dragging) calls this. */
@@ -49,7 +51,7 @@ interface Props<T extends Sortable> {
 
 type Mode = 'idle' | 'pending' | 'swipe' | 'drag' | 'scroll';
 
-export function GestureList<T extends Sortable>({ items, render, rowProps, class: cls, testId, onMove, swipeRight, swipeLeft, onBin, section }: Props<T>) {
+export function GestureList<T extends Sortable>({ items, render, rowProps, class: cls, testId, onMove, swipeRight, swipeLeft, onBin, section, panelProps }: Props<T>) {
   const ul = useRef<HTMLUListElement>(null);
   const panels = useRef<HTMLDivElement>(null);
   const g = useRef({
@@ -264,7 +266,10 @@ export function GestureList<T extends Sortable>({ items, render, rowProps, class
   return (
     <div class="sections">
       <div class="panels" ref={panels} aria-hidden="true">
-        {items.filter((it) => section(it) != null).map((it) => <div key={it.id} class={`panel panel-${section(it)}`} />)}
+        {items.filter((it) => section(it) != null).map((it) => {
+          const { class: pc = `panel-${section(it)}`, style } = panelProps?.(it) ?? {};
+          return <div key={it.id} class={`panel ${pc}`} style={style} />;
+        })}
       </div>
       {list}
     </div>

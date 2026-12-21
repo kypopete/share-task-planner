@@ -120,12 +120,15 @@ service cloud.firestore {
         allow read, delete: if isMember(spaceId);
         allow create, update: if isMember(spaceId) && shortText(request.resource.data.name, 60)
           && request.resource.data.get('priorities', false) is bool
+          && request.resource.data.get('categoriesOn', false) is bool
+          && request.resource.data.get('categories', []) is list && request.resource.data.get('categories', []).size() <= 20
           && (request.resource.data.get('dueAt', null) == null || request.resource.data.dueAt is timestamp);
 
         match /items/{itemId} {
           allow read, delete: if isMember(spaceId);
           allow create, update: if isMember(spaceId) && shortText(request.resource.data.text, 500)
-            && request.resource.data.get('priority', 'normal') in ['high', 'normal', 'low'];
+            && request.resource.data.get('priority', 'normal') in ['high', 'normal', 'low']
+            && request.resource.data.get('category', '') is string && request.resource.data.get('category', '').size() <= 40;
         }
       }
     }

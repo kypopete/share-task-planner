@@ -60,6 +60,7 @@ import {
   type Nudge,
   type Space,
   asPriority,
+  asCategories,
 } from './types';
 import { NUDGE_URL } from '../push-config';
 
@@ -181,13 +182,13 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
   const ts = (ms: number | null) => (ms == null ? null : Timestamp.fromMillis(ms));
   const itemData = (i: Item) => ({
     text: i.text, done: i.done, doneBy: i.doneBy, doneAt: ts(i.doneAt), createdBy: i.createdBy,
-    createdAt: ts(i.createdAt), order: i.order, remindAt: ts(i.remindAt), priority: i.priority,
+    createdAt: ts(i.createdAt), order: i.order, remindAt: ts(i.remindAt), priority: i.priority, category: i.category,
     updatedAt: ts(i.updatedAt), updatedBy: i.updatedBy,
   });
   const toItem = (id: string, x: Record<string, unknown>): Item => ({
     id, text: x.text as string, done: !!x.done, doneBy: (x.doneBy as string) ?? null, doneAt: x.doneAt ? toMs(x.doneAt) : null,
     createdBy: x.createdBy as string, createdAt: toMs(x.createdAt), order: (x.order as number) ?? 0,
-    remindAt: x.remindAt ? toMs(x.remindAt) : null, priority: asPriority(x.priority),
+    remindAt: x.remindAt ? toMs(x.remindAt) : null, priority: asPriority(x.priority), category: typeof x.category === 'string' ? x.category : '',
     updatedAt: toMs(x.updatedAt ?? x.doneAt ?? x.createdAt), updatedBy: (x.updatedBy as string) ?? (x.doneBy as string) ?? (x.createdBy as string),
   });
 
@@ -436,6 +437,7 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
             order: typeof x.order === 'number' ? x.order : createdAt,
             icon: typeof x.icon === 'string' ? x.icon : '', remindAt: x.remindAt ? toMs(x.remindAt) : null,
             dueAt: x.dueAt ? toMs(x.dueAt) : null, priorities: x.priorities === true,
+            categoriesOn: x.categoriesOn === true, categories: asCategories(x.categories),
           } satisfies TaskList;
         });
         cb(lists.sort((a, b) => a.order - b.order));
@@ -447,7 +449,8 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
       write((b) => {
         b.set(ref, {
           name: look.name.trim(), color: look.color, icon: look.icon, total: 0, doneCount: 0, createdBy: c.user.username,
-          createdAt: serverTimestamp(), order: Date.now(), remindAt: null, dueAt: ts(look.dueAt ?? null), priorities: !!look.priorities, ...touch(c.user),
+          createdAt: serverTimestamp(), order: Date.now(), remindAt: null, dueAt: ts(look.dueAt ?? null), priorities: !!look.priorities,
+          categoriesOn: !!look.categoriesOn, categories: look.categories ?? [], ...touch(c.user),
         });
       });
       log(c, { id: ref.id, name: look.name.trim() }, 'list_created');
@@ -459,7 +462,8 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
       const priorities = look.priorities ?? list.priorities;
       write((b) => {
         b.update(listDoc(c.spaceId, list.id), {
-          name, color: look.color, icon: look.icon, dueAt: ts(look.dueAt === undefined ? list.dueAt : look.dueAt), priorities, ...touch(c.user),
+          name, color: look.color, icon: look.icon, dueAt: ts(look.dueAt === undefined ? list.dueAt : look.dueAt), priorities,
+          ...(look.categoriesOn !== undefined ? { categoriesOn: look.categoriesOn } : {}), ...(look.categories ? { categories: look.categories } : {}), ...touch(c.user),
         });
         // switching priorities on or off starts everyone back at Normal
         if (priorities !== list.priorities) {
@@ -499,7 +503,7 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
         b.set(listDoc(c.spaceId, list.id), {
           name: list.name, color: list.color, icon: list.icon, total: items.length, doneCount: items.filter((i) => i.done).length,
           createdBy: list.createdBy, createdAt: Timestamp.fromMillis(list.createdAt), order: list.order, remindAt: ts(list.remindAt),
-          dueAt: ts(list.dueAt), priorities: list.priorities, ...touch(c.user),
+          dueAt: ts(list.dueAt), priorities: list.priorities, categoriesOn: list.categoriesOn, categories: list.categories, ...touch(c.user),
         });
         items.forEach((i) => b.set(doc(itemsCol(c.spaceId, list.id), i.id), itemData(i)));
       });
@@ -520,11 +524,11 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
       });
     },
 
-    addItem(c, list, text, priority = 'normal') {
+    addItem(c, list, text, priority = 'normal', category = '') {
       write((b) => {
         b.set(doc(itemsCol(c.spaceId, list.id)), {
           text: text.trim(), done: false, doneBy: null, doneAt: null, createdBy: c.user.username, createdAt: serverTimestamp(), order: Date.now(), remindAt: null,
-          priority, ...touch(c.user),
+          priority, category, ...touch(c.user),
         });
         b.update(listDoc(c.spaceId, list.id), { total: increment(1), ...touch(c.user) });
       });
@@ -593,6 +597,14 @@ export function createFirebaseBackend(useEmulator: boolean): Backend {
         b.update(listDoc(c.spaceId, list.id), touch(c.user));
       });
       log(c, list, 'priority_set', `${priority}:${item.text}`);
+    },
+
+    setCategory(c, list, item, category, order) {
+      write((b) => {
+        b.update(doc(itemsCol(c.spaceId, list.id), item.id), { category: category?.id ?? '', ...(order != null ? { order } : {}), ...touch(c.user) });
+        b.update(listDoc(c.spaceId, list.id), touch(c.user));
+      });
+      log(c, list, 'category_set', `${category?.name ?? ''}\n${item.text}`);
     },
 
     reorderItem(c, listId, itemId, order) {

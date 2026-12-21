@@ -3,18 +3,19 @@
 // clear completed, and "since you last looked" for the other person's changes.
 import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { backend, PRIORITIES, type ListLook, type Activity, type Ctx, type Item, type Priority, type Space, type SyncState, type TaskList } from '../backend';
+import { backend, PRIORITIES, type Category, type ListLook, type Activity, type Ctx, type Item, type Priority, type Space, type SyncState, type TaskList } from '../backend';
 import { describe } from './inbox';
 import { GestureList } from '../gestures';
 import { ensureNotifyPermission } from '../reminders';
 import { Icon, ListSheet, Num, Progress, ReminderSheet, Ring, Sheet } from '../ui';
 import { rewardListDone, rewardTick } from '../celebrate';
-import { buzz, dateLabel, daysUntil, dueLabel, gradientOf, hintUsed, markHint, timeAgo, whenLabel } from '../util';
+import { buzz, categoryStyle, dateLabel, daysUntil, dueLabel, gradientOf, hintUsed, markHint, timeAgo, whenLabel } from '../util';
 
 export type OfferUndo = (message: string, undo: () => void) => void;
 
 export const PRIORITY_LABEL: Record<Priority, string> = { high: 'High priority', normal: 'Normal', low: 'Low priority' };
-interface Head { id: string; order: number; head: Priority; count: number }
+/** A panel's heading. `head` is what a dropped task gets: a priority, or a category id ('' = none). */
+interface Head { id: string; order: number; head: string; label: string; count: number; category?: Category | null }
 type Row = Item | Head;
 const isHead = (r: Row): r is Head => 'head' in r;
 
@@ -26,11 +27,18 @@ export function ListDetail({ ctx, list, space, addInputRef, sync, activity, seen
   const [items, setItems] = useState<Item[] | null>(null);
   const [text, setText] = useState('');
   const [prio, setPrio] = useState<Priority>('normal');
+  const [cat, setCat] = useState('');
+  const cats = list.categoriesOn ? list.categories : [];
+  const catOf = (id: string) => cats.find((c) => c.id === id) ?? null;
+  // With both turned on, this phone picks which one makes the panels (the other shows as a tag).
+  const [groupPref, setGroupPref] = useState(() => localStorage.getItem(`group-${list.id}`) ?? 'category');
+  const groupBy: 'category' | 'priority' | null = cats.length && list.priorities ? (groupPref === 'priority' ? 'priority' : 'category')
+    : cats.length ? 'category' : list.priorities ? 'priority' : null;
   // "Since you last looked" compares against the moment you last left this list (kept fixed while it's open).
   const [since] = useState(seenAt);
   useEffect(() => () => onSeen(), []);
   const me = ctx.user.username;
-  const [menu, setMenu] = useState<null | 'menu' | 'edit' | 'delete' | 'priorities-off'>(null);
+  const [menu, setMenu] = useState<null | 'menu' | 'edit' | 'delete' | 'priorities-off' | 'categories'>(null);
   const [pendingLook, setPendingLook] = useState<ListLook | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [reminderFor, setReminderFor] = useState<Item | 'list' | null>(null);
@@ -84,27 +92,38 @@ export function ListDetail({ ctx, list, space, addInputRef, sync, activity, seen
   const add = (e: Event) => {
     e.preventDefault();
     if (!text.trim()) return;
-    backend.addItem(ctx, list, text, list.priorities ? prio : 'normal');
+    backend.addItem(ctx, list, text, list.priorities ? prio : 'normal', catOf(cat)?.id ?? '');
     setText('');
     setPrio('normal');
   };
   const freshness = (it: Item): 'new' | 'changed' | null =>
     !since || it.updatedBy === me || it.updatedAt <= since ? null : it.createdAt > since && it.createdBy !== me ? 'new' : 'changed';
   const row = (it: Item) => (
-    <ItemRow item={it} fresh={freshness(it)} completing={completing.has(it.id)} editing={editing === it.id} onEdit={() => setEditing(it.id)} onEndEdit={() => setEditing(null)}
+    <ItemRow item={it} category={groupBy === 'category' && !it.done ? null : catOf(it.category)} showPriority={list.priorities && groupBy === 'category'} fresh={freshness(it)} completing={completing.has(it.id)} editing={editing === it.id} onEdit={() => setEditing(it.id)} onEndEdit={() => setEditing(null)}
       onToggle={() => toggle(it)} onSave={(t) => backend.editItem(ctx, list, it, t)}
       onDelete={() => deleteOne(it)} onReminder={() => setReminderFor(it)} />
   );
   const deleteOne = (it: Item) => remove([it], `Deleted “${it.text}”`);
-  const rowProps = (it: Item) => ({ 'data-testid': 'item', 'data-text': it.text, 'data-id': it.id, 'data-priority': it.priority });
-  // To-do items in three panels, High at the top; drag a task within or between them.
-  const sections: Row[] = PRIORITIES.flatMap((p) => {
-    const its = todo.filter((i) => i.priority === p);
-    return [{ id: `head-${p}`, order: 0, head: p, count: its.length } as Row, ...its];
-  });
+  const rowProps = (it: Item) => ({ 'data-testid': 'item', 'data-text': it.text, 'data-id': it.id, 'data-priority': it.priority, 'data-category': catOf(it.category)?.name ?? '' });
+  // To-do items in panels: High / Normal / Low, or this list's categories with "No category" last.
+  // Drag a task within or between them.
+  const sections: Row[] = groupBy === 'category'
+    ? [...cats, null].flatMap((c) => {
+      const its = todo.filter((i) => (catOf(i.category)?.id ?? '') === (c?.id ?? ''));
+      return [{ id: `head-c-${c?.id ?? ''}`, order: 0, head: c?.id ?? '', label: c?.name ?? 'No category', count: its.length, category: c } as Row, ...its];
+    })
+    : PRIORITIES.flatMap((p) => {
+      const its = todo.filter((i) => i.priority === p);
+      return [{ id: `head-${p}`, order: 0, head: p, label: PRIORITY_LABEL[p], count: its.length } as Row, ...its];
+    });
   const moveRow = (r: Row, order: number, section?: string) => {
     if (isHead(r)) return;
     markHint('items');
+    if (groupBy === 'category') {
+      if (section !== undefined && section !== (catOf(r.category)?.id ?? '')) backend.setCategory(ctx, list, r, catOf(section), order);
+      else backend.reorderItem(ctx, list.id, r.id, order);
+      return;
+    }
     const p = (section as Priority | undefined) ?? r.priority;
     if (p !== r.priority) backend.setPriority(ctx, list, r, p, order);
     else backend.reorderItem(ctx, list.id, r.id, order);
@@ -168,12 +187,32 @@ export function ListDetail({ ctx, list, space, addInputRef, sync, activity, seen
         </div>
       )}
 
-      <GestureList<Row> items={list.priorities ? sections : todo} class="items" testId="todo"
-        section={list.priorities ? (r) => (isHead(r) ? r.head : null) : undefined}
+      {list.categoriesOn && (
+        <div class="cat-pick" role="radiogroup" aria-label="Category for the new item">
+          {cats.map((c) => (
+            <button type="button" key={c.id} role="radio" aria-checked={cat === c.id} class={`cat-opt ${cat === c.id ? 'on' : ''}`} style={categoryStyle(c.color)}
+              onClick={() => setCat(cat === c.id ? '' : c.id)} data-testid="category-option" data-name={c.name}><i />{c.name}</button>
+          ))}
+          <button type="button" class="cat-opt new" onClick={() => setMenu('categories')} data-testid="category-manage"><Icon name="plus" />{cats.length ? 'New' : 'Add a category'}</button>
+        </div>
+      )}
+      {cats.length > 0 && list.priorities && (
+        <div class="segmented group-by" role="tablist" aria-label="Group tasks by">
+          {(['category', 'priority'] as const).map((g) => (
+            <button key={g} role="tab" aria-selected={groupBy === g} class={groupBy === g ? 'on' : ''} data-testid={`group-${g}`}
+              onClick={() => { setGroupPref(g); localStorage.setItem(`group-${list.id}`, g); }}>By {g}</button>
+          ))}
+        </div>
+      )}
+
+      <GestureList<Row> key={groupBy ?? 'flat'} items={groupBy ? sections : todo} class="items" testId="todo"
+        section={groupBy ? (r) => (isHead(r) ? r.head : null) : undefined}
+        panelProps={groupBy === 'category' ? (r) => (isHead(r) && r.category ? { class: 'panel-cat', style: categoryStyle(r.category.color) } : { class: 'panel-none' }) : undefined}
         render={(r) => (isHead(r) ? (
-          <div class={`section-label prio-${r.head}`}><i />{PRIORITY_LABEL[r.head]}<span class="muted">{r.count || 'drag tasks here'}</span></div>
+          <div class={`section-label ${groupBy === 'priority' ? `prio-${r.head}` : r.category ? 'cat-label' : 'muted'}`} style={r.category ? categoryStyle(r.category.color) : undefined}>
+            <i /><b>{r.label}</b><span class="muted">{r.count || 'drag tasks here'}</span></div>
         ) : row(r))}
-        rowProps={(r) => (isHead(r) ? { 'data-testid': `section-${r.head}` } : rowProps(r))}
+        rowProps={(r) => (isHead(r) ? { 'data-testid': groupBy === 'priority' ? `section-${r.head}` : 'category-section', 'data-name': r.label } : rowProps(r))}
         onMove={moveRow} onBin={(r) => { if (!isHead(r)) deleteOne(r); }}
         swipeRight={{ label: <><Icon name="check" />Tick</>, run: (r) => { if (!isHead(r)) { markHint('items'); toggle(r); } } }}
         swipeLeft={{ ...swipeLeft, run: (r) => { if (!isHead(r)) { markHint('items'); deleteOne(r); } } }} />
@@ -196,7 +235,7 @@ export function ListDetail({ ctx, list, space, addInputRef, sync, activity, seen
 
       {menu === 'menu' && (
         <Sheet onClose={() => setMenu(null)} title={list.name}>
-          <button class="sheet-item" onClick={() => setMenu('edit')} data-testid="menu-edit"><Icon name="pen" />Edit list <small class="muted">name, look, end date, priorities</small></button>
+          <button class="sheet-item" onClick={() => setMenu('edit')} data-testid="menu-edit"><Icon name="pen" />Edit list <small class="muted">name, look, end date, priorities, categories</small></button>
           <button class="sheet-item" onClick={() => { setMenu(null); setReminderFor('list'); }} data-testid="menu-reminder">
             <Icon name="bell" />{list.remindAt ? 'Change reminder' : 'Remind us about this list'}{list.remindAt && <small class="muted">{whenLabel(list.remindAt)}</small>}
           </button>
@@ -213,8 +252,8 @@ export function ListDetail({ ctx, list, space, addInputRef, sync, activity, seen
           <button class="sheet-item danger" onClick={() => setMenu('delete')} data-testid="menu-delete"><Icon name="trash" />Delete list</button>
         </Sheet>
       )}
-      {menu === 'edit' && (
-        <ListSheet title="Edit list" cta="Save" initial={{ name: list.name, color: list.color, icon: list.icon, dueAt: list.dueAt, priorities: list.priorities }}
+      {(menu === 'edit' || menu === 'categories') && (
+        <ListSheet title="Edit list" cta="Save" focusCategories={menu === 'categories'} initial={list}
           onClose={() => setMenu(null)}
           onSubmit={(look) => {
             // turning priorities off would put tasks that have one back to Normal: check first
@@ -284,8 +323,8 @@ function Changes({ changes }: { changes: Activity[] }) {
   );
 }
 
-function ItemRow({ item, fresh, completing, editing, onEdit, onEndEdit, onToggle, onSave, onDelete, onReminder }: {
-  item: Item; fresh: 'new' | 'changed' | null; completing: boolean; editing: boolean; onEdit: () => void; onEndEdit: () => void; onToggle: () => void;
+function ItemRow({ item, category, showPriority, fresh, completing, editing, onEdit, onEndEdit, onToggle, onSave, onDelete, onReminder }: {
+  item: Item; category: Category | null; showPriority: boolean; fresh: 'new' | 'changed' | null; completing: boolean; editing: boolean; onEdit: () => void; onEndEdit: () => void; onToggle: () => void;
   onSave: (t: string) => void; onDelete: () => void; onReminder: () => void;
 }) {
   const due = item.remindAt && !item.done ? item.remindAt : null;
@@ -301,6 +340,12 @@ function ItemRow({ item, fresh, completing, editing, onEdit, onEndEdit, onToggle
         <>
           <button class="item-text" onClick={onEdit} data-testid="item-text">
             <span>{item.text}{fresh && <em class={`fresh-tag ${fresh}`} data-testid="fresh-tag">{fresh}</em>}</span>
+            {(category || (showPriority && !item.done && item.priority !== 'normal')) && (
+              <span class="tags">
+                {category && <em class="tag" style={categoryStyle(category.color)} data-testid="category-tag"><i />{category.name}</em>}
+                {showPriority && !item.done && item.priority !== 'normal' && <em class={`tag prio-${item.priority}`} data-testid="priority-tag"><i />{item.priority === 'high' ? 'High' : 'Low'}</em>}
+              </span>
+            )}
             {item.done && item.doneBy && <small>✓ {item.doneBy}</small>}
             {due && <small class={`remind ${due < Date.now() ? 'past' : ''}`} data-testid="reminder-chip"><Icon name="bell" />{whenLabel(due)}</small>}
           </button>

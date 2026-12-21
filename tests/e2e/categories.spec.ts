@@ -120,6 +120,19 @@ test('custom categories: add, drag between, edit, use with priorities, switch of
   await pete.getByTestId('create-list').click();
   await expect.poll(() => rows(pete)).toEqual(['# Outside', 'Mow lawn', 'Post letter', '# Bathroom', '# No category', 'Fix tap', 'Clean oven']);
 
+  // ── A long list of categories: the sheet scrolls, so its top and Save are both reachable ──
+  await editList();
+  for (const n of ['Loft', 'Garage', 'Hall', 'Study', 'Shed']) { await pete.getByTestId('category-new').fill(n); await pete.getByTestId('category-add').click(); }
+  await expect(pete.getByTestId('category-row')).toHaveCount(7);
+  expect((await pete.locator('.sheet').boundingBox())!.y).toBeGreaterThanOrEqual(0);
+  await pete.getByTestId('new-list-name').scrollIntoViewIfNeeded();
+  await expect(pete.getByTestId('new-list-name')).toBeInViewport();
+  await pete.getByTestId('create-list').scrollIntoViewIfNeeded();
+  await expect(pete.getByTestId('create-list')).toBeInViewport();
+  await shot(pete, '54-many-categories');
+  await pete.locator('.sheet-wrap').click({ position: { x: 10, y: 4 } }); // tap outside: nothing saved
+  await expect(pete.getByTestId('category-option')).toHaveCount(2);
+
   // ── With priorities on too: choose which makes the panels; the other shows as a tag ──
   await editList();
   await pete.getByTestId('priorities-toggle').check();

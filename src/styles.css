@@ -487,3 +487,7 @@ textarea.sheet-input { resize: none; font: inherit; line-height: 1.4; padding-to
 .cat-dot i { width: 22px; height: 22px; border-radius: 50%; background: rgb(var(--cat)); }
 .cat-btn { width: 38px; height: 44px; flex: none; display: grid; place-items: center; color: var(--muted); }
 .cat-btn .icon { width: 19px; height: 19px; } .cat-btn:disabled { opacity: .25; }
+
+/* Long sheets (Edit list with many categories, or the keyboard open) scroll instead of running off the top */
+.sheet { max-height: calc(100dvh - var(--safe-top) - 12px); overflow-y: auto; overscroll-behavior: contain; }
+.sheet > * { flex-shrink: 0; }
